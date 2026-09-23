@@ -117,6 +117,9 @@ function injectSlugMeta(shell, { title, description, canonical, robots }) {
 
   return shell
     .replace(/<title>[^<]*<\/title>/, `<title>${escHtml(title)}</title>`)
+    // The shell is the prerendered homepage. Its FAQ and app schema describe
+    // that page, not a public profile or an organisation share report.
+    .replace(/<script\s+type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/gi, "")
     .replace(/<meta\s+name="description"[^>]*>/gi, "")
     .replace(/<meta\s+name="robots"[^>]*>/gi, "")
     .replace(/<link\s+rel="canonical"[^>]*>/gi, "")
