@@ -101,6 +101,7 @@ function injectSlugMeta(shell, { title, description, canonical, robots }) {
     `  <meta property="og:title" content="${escHtml(title)}" />`,
     `  <meta property="og:description" content="${escHtml(description)}" />`,
     `  <meta property="og:type" content="website" />`,
+    `  <meta property="og:locale" content="en_GB" />`,
     canonical ? `  <meta property="og:url" content="${escHtml(canonical)}" />` : null,
     `  <meta property="og:image" content="${escHtml(OG_IMAGE)}" />`,
     `  <meta property="og:image:width" content="1200" />`,

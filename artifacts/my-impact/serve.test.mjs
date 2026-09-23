@@ -120,6 +120,9 @@ test("slug SSR remains complete beyond the public per-IP request limit", async (
       assert.match(orgHtml, /98,765/);
       assert.match(profileHtml, /window\.__MY_IMPACT_SSR_DATA__/);
       assert.match(orgHtml, /window\.__MY_IMPACT_SSR_DATA__/);
+      for (const html of [profileHtml, orgHtml]) {
+        assert.equal((html.match(/property="og:locale" content="en_GB"/g) ?? []).length, 1);
+      }
     }
     assert.equal(apiRequests, 70);
   } finally {
