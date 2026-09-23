@@ -64,7 +64,7 @@ const SECTIONS: CollapsibleSection[] = [
     summary: "Each logged activity is multiplied by an evidence-based proxy value, then summed across four pillars.",
     content: (
       <>
-        <p>Every activity in My Impact has a <strong>proxy value</strong>: a peer-reviewed monetary estimate of the social, health, or environmental benefit it produces. We sum the contributions across four pillars to give a total verified social value:</p>
+        <p>Every activity in My Impact has a <strong>proxy value</strong>: a peer-reviewed monetary estimate of the social, health, or environmental benefit it produces. We sum the contributions across four pillars to give a total estimated social value:</p>
         <ol style={{ marginTop: 14, paddingLeft: 22, display: "flex", flexDirection: "column", gap: 10 }}>
           <li>
             <strong>Impact of activities</strong>: the proxy value for each activity multiplied by how much you did. Hour-based activities use the per-hour proxy; count-based activities (e.g. trees planted, bags donated) use the per-unit proxy.
