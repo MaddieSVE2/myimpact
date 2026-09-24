@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +8,40 @@ const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character]!);
+
+export function ensureDeckSocialMetadata(html: string, slug: string): string {
+  if (!/^pitch-deck(?:-orgs)?$/.test(slug)) throw new Error(`Unsupported deck: ${slug}`);
+  const organisations = slug === "pitch-deck-orgs";
+  const title = organisations ? "My Impact — For Organisations Pitch Deck" : "My Impact — Pitch Deck";
+  const description = organisations
+    ? "See how organisations can measure, celebrate and report the social value their people create with My Impact."
+    : "See how My Impact helps people measure the social value of their community contributions.";
+  const image = `https://myimpact.uk/${slug}/social-preview.jpg`;
+  const alt = organisations
+    ? "My Impact for organisations: make the social value your people create visible."
+    : "My Impact pitch deck: You already make a difference. Now see what it's worth.";
+  if (!html.includes("</head>")) throw new Error(`${slug}: missing HTML head`);
+
+  // Deck sources are intentionally Git-ignored; remove any old social tags from
+  // the local Vite shell before injecting the canonical production share card.
+  const cleaned = html.replace(/<meta\b[^>]*>/g, (tag) =>
+    /\b(?:name|property)="(?:og:[^"]+|twitter:[^"]+)"/.test(tag) ? "" : tag);
+  return cleaned.replace("</head>", `
+    <meta property="og:title" content="${title}" />
+    <meta property="og:description" content="${description}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://myimpact.uk/${slug}/" />
+    <meta property="og:image" content="${image}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="${escapeHtml(alt)}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${title}" />
+    <meta name="twitter:description" content="${description}" />
+    <meta name="twitter:image" content="${image}" />
+    <meta name="twitter:image:alt" content="${escapeHtml(alt)}" />
+  </head>`);
+}
 
 /**
  * The decks themselves are deliberately excluded from Git. This build step
@@ -52,12 +86,17 @@ export function renderDeckBuild(slug: string, workspaceRoot: string): void {
   const deckDir = resolve(workspaceRoot, "artifacts", slug);
   const manifest = JSON.parse(readFileSync(resolve(deckDir, "src/data/slides-manifest.json"), "utf8")) as Slide[];
   const indexPath = resolve(deckDir, "dist/public/index.html");
-  const html = ensureDeckSummary(readFileSync(indexPath, "utf8"), slug, manifest);
+  const html = ensureDeckSummary(
+    ensureDeckSocialMetadata(readFileSync(indexPath, "utf8"), slug), slug, manifest);
   if (!html.includes("<h1") || !html.includes('href="/organisations"') ||
     !manifest.every((slide) => html.includes(`href="/${slug}/slide${slide.position}"`))) {
     throw new Error(`${slug}: built HTML is missing crawlable content`);
   }
   writeFileSync(indexPath, html);
+  copyFileSync(
+    resolve(workspaceRoot, "scripts/assets", `${slug}-social-preview.jpg`),
+    resolve(deckDir, "dist/public/social-preview.jpg"),
+  );
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
