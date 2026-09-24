@@ -214,6 +214,27 @@ export const CONTACT_META: PageMetadata = {
   robots: "index, follow",
 };
 
+export const PRIVACY_META: PageMetadata = {
+  title: "Privacy Policy — My Impact",
+  description: "Read how My Impact collects, uses and protects your personal information, who we share it with, and how to exercise your data rights.",
+  canonical: `${SITE_ORIGIN}/privacy`,
+  robots: "index, follow",
+};
+
+export const TERMS_META: PageMetadata = {
+  title: "Terms of Service — My Impact",
+  description: "Read the terms for using My Impact, including your responsibilities, our services and the conditions that apply to your account.",
+  canonical: `${SITE_ORIGIN}/terms`,
+  robots: "index, follow",
+};
+
+export const SECURITY_META: PageMetadata = {
+  title: "Security & Privacy — My Impact",
+  description: "Learn how My Impact protects your information through access controls, data handling practices and security measures.",
+  canonical: `${SITE_ORIGIN}/security`,
+  robots: "index, follow",
+};
+
 export const ORG_DEMO_META: PageMetadata = {
   title: "Organisation Dashboard Demo — My Impact",
   description:
@@ -282,6 +303,9 @@ const METADATA_BY_ROUTE: Record<string, PageMetadata> = {
   "/methodology": METHODOLOGY_META,
   "/whats-new": WHATS_NEW_META,
   "/contact": CONTACT_META,
+  "/privacy": PRIVACY_META,
+  "/terms": TERMS_META,
+  "/security": SECURITY_META,
   "/organisations": ORGANISATIONS_META,
   "/org/demo": ORG_DEMO_META,
   "/org/register": ORG_REGISTER_META,
