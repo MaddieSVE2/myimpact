@@ -6,8 +6,17 @@ import { logInbound } from "./inboundLog.js";
 
 // Add future explicit rules here. Never use a wildcard; a rule's source must
 // also be a verified Resend *sending* address, not just a receiving address.
-export const FORWARDING_RULES: Readonly<Record<string, string>> = {
+export const FORWARDING_RULES: Readonly<Record<string, string | readonly string[]>> = {
   "maddie@myimpact.uk": "maddie@socialvalueengine.com",
+  "jo@myimpact.uk": "jo@socialvalueengine.com",
+  "ivan@myimpact.uk": "ivan@socialvalueengine.com",
+  "lorna@myimpact.uk": "lorna@socialvalueengine.com",
+  "hello@myimpact.uk": [
+    "maddie@socialvalueengine.com",
+    "jo@socialvalueengine.com",
+    "ivan@socialvalueengine.com",
+    "lorna@socialvalueengine.com",
+  ],
 };
 
 const MARKER = "X-MyImpact-Forwarded";
@@ -46,10 +55,15 @@ export function destinationsFor(email: InboundEmail): { source: string; destinat
   const seen = new Set<string>();
   return email.to.flatMap(raw => {
     const source = address(raw);
-    const destination = FORWARDING_RULES[source];
-    if (!destination || sender === destination.toLowerCase() || seen.has(destination.toLowerCase())) return [];
-    seen.add(destination.toLowerCase());
-    return [{ source, destination }];
+    const configured = FORWARDING_RULES[source];
+    if (!configured) return [];
+    const destinations = typeof configured === "string" ? [configured] : configured;
+    return destinations.flatMap(rawDestination => {
+      const destination = address(rawDestination);
+      if (sender === destination || seen.has(destination)) return [];
+      seen.add(destination);
+      return [{ source, destination }];
+    });
   });
 }
 

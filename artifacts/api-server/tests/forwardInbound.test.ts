@@ -107,6 +107,13 @@ afterEach(() => {
 });
 
 describe("Resend inbound forwarding", () => {
+  const individualRules = [
+    ["maddie", "maddie"],
+    ["jo", "jo"],
+    ["ivan", "ivan"],
+    ["lorna", "lorna"],
+  ] as const;
+
   it("rejects invalid signatures before retrieving any email", async () => {
     const response = await request(app()).post("/api/email/forward-inbound")
       .set("Content-Type", "application/json").set("svix-id", "x")
@@ -140,6 +147,63 @@ describe("Resend inbound forwarding", () => {
     expect(state.send.mock.calls[0][1]).toHaveProperty("idempotencyKey");
     expect((await signed(event)).status).toBe(200);
     expect(state.send).toHaveBeenCalledOnce();
+  });
+
+  it.each(individualRules)("forwards %s to the matching mailbox", async (source, destination) => {
+    state.getEmail.mockResolvedValue({
+      data: email({ to: [`${source.toUpperCase()}@MYIMPACT.UK`] }), error: null,
+    });
+    const event = { type: "email.received", data: { email_id: "inbound-1" } };
+    expect((await signed(event)).status).toBe(200);
+    expect(state.send).toHaveBeenCalledOnce();
+    expect(state.send.mock.calls[0][0]).toMatchObject({
+      from: `My Impact <${source}@myimpact.uk>`,
+      to: `${destination}@socialvalueengine.com`,
+      replyTo: "external@example.com",
+      subject: "Original subject",
+    });
+    expect((await signed(event)).status).toBe(200);
+    expect(state.send).toHaveBeenCalledOnce();
+  });
+
+  it("forwards hello to all four mailboxes once each with Reply-To and attachments on retry", async () => {
+    state.getEmail.mockResolvedValue({ data: email({
+      to: ["HELLO@MYIMPACT.UK", "hello@myimpact.uk", "jo@myimpact.uk"],
+      attachments: [{
+        id: "attachment-1", filename: "report.pdf", size: 3,
+        content_type: "application/pdf", content_disposition: "attachment", content_id: "report-1",
+      }],
+    }), error: null });
+    state.getAttachment.mockResolvedValue({ data: {
+      filename: "report.pdf", size: 3, content_type: "application/pdf", content_id: "report-1",
+      download_url: "https://example.com/attachment", expires_at: new Date().toISOString(),
+    }, error: null });
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(Buffer.from("PDF"), { status: 200 })));
+    const event = { type: "email.received", data: { email_id: "inbound-1" } };
+    expect((await signed(event)).status).toBe(200);
+    expect(state.send).toHaveBeenCalledTimes(4);
+    const destinations = state.send.mock.calls.map(([payload]) => payload.to);
+    expect(destinations).toEqual([
+      "maddie@socialvalueengine.com", "jo@socialvalueengine.com",
+      "ivan@socialvalueengine.com", "lorna@socialvalueengine.com",
+    ]);
+    for (const [payload] of state.send.mock.calls) {
+      expect(payload).toMatchObject({
+        from: "My Impact <hello@myimpact.uk>",
+        replyTo: "external@example.com",
+        subject: "Original subject",
+        headers: { "X-MyImpact-Forwarded": "true" },
+      });
+      expect(payload.html).toContain("<p>Hello <b>there</b></p>");
+      expect(payload.text).toContain("Hello there");
+      expect(payload.attachments).toEqual([{
+        filename: "report.pdf", contentType: "application/pdf",
+        contentId: "report-1", content: Buffer.from("PDF"),
+      }]);
+    }
+    expect(new Set(state.send.mock.calls.map(([, options]) => options.idempotencyKey)).size).toBe(4);
+    expect((await signed(event)).status).toBe(200);
+    expect(state.send).toHaveBeenCalledTimes(4);
   });
 
   it("preserves attachment filename, MIME type, content and inline ID", async () => {
