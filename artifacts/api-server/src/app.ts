@@ -5,6 +5,7 @@ import router from "./routes";
 import { createRateLimiter } from "./lib/rateLimiter.js";
 import { billingWebhookHandler, billingWebhookRawParser } from "./routes/billing.js";
 import { resendWebhookHandler, resendWebhookRawParser } from "./routes/resend-webhook.js";
+import { forwardInboundHandler, forwardInboundRawParser } from "./routes/forward-inbound.js";
 import { Sentry, isSentryEnabled } from "./lib/sentry.js";
 import { isTrustedInternalSsrRequest } from "./lib/internalSsrRequest.js";
 
@@ -45,6 +46,7 @@ app.post("/api/billing/webhook", billingWebhookRawParser, billingWebhookHandler)
 // Resend webhook (bounce/complaint/suppression events) — also needs the raw
 // body for Svix signature verification.
 app.post("/api/email/resend-webhook", resendWebhookRawParser, resendWebhookHandler);
+app.post("/api/email/forward-inbound", forwardInboundRawParser, forwardInboundHandler);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

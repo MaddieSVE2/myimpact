@@ -18,3 +18,4 @@ export * from "./email";
 export * from "./local-charities";
 export * from "./sidekick-template-overrides";
 export * from "./proxies";
+export * from "./inbound-forward";

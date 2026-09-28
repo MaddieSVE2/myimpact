@@ -1,0 +1,470 @@
+Please build a clean, production-safe inbound email forwarding workflow for My Impact using Resend.
+
+Context
+- Domain: myimpact.uk
+- Resend is already configured for outbound sending.
+- Resend Receiving has now been enabled and the MX record for myimpact.uk points to Resend.
+- I want inbound email sent to addresses such as maddie@myimpact.uk to be received by Resend and then re-sent to an existing real mailbox.
+- The purpose of re-sending rather than raw forwarding is to avoid DMARC failures.
+- Existing Resend functionality in this project must continue to work.
+
+Primary forwarding rule
+maddie@myimpact.uk -> maddie@socialvalueengine.com
+
+Please build this in a way that allows me to add more mappings later, for example:
+- hello@myimpact.uk
+- team@myimpact.uk
+- ivan@myimpact.uk
+- jo@myimpact.uk
+- lorna@myimpact.uk
+
+Do not create wildcard forwarding unless explicitly configured.
+
+--------------------------------------------------
+1. CREATE A NEW WEBHOOK ENDPOINT
+--------------------------------------------------
+
+Create:
+
+POST /api/email/forward-inbound
+
+This endpoint will receive Resend webhook events.
+
+It must:
+- accept Resend webhook requests
+- verify the webhook signature using Resend's current official webhook verification method
+- use the current Resend SDK/API and current webhook payload format
+- not assume an old Resend inbound email payload structure
+- reject invalid webhook signatures
+- only process the `email.received` event
+- ignore all unrelated webhook event types
+- return a successful response quickly once the webhook has been validated
+
+Use an environment variable for the webhook signing secret:
+
+RESEND_WEBHOOK_SECRET
+
+If the project already uses another naming convention for Resend webhook secrets, inspect the project first and reuse the existing convention where sensible.
+
+--------------------------------------------------
+2. INSPECT EXISTING RESEND SETUP FIRST
+--------------------------------------------------
+
+Before adding code:
+- inspect the current Resend integration
+- identify whether a Resend client/helper already exists
+- reuse the existing Resend SDK/client where possible
+- reuse the existing RESEND_API_KEY if already present
+- do not duplicate Resend configuration unnecessarily
+- do not break existing outbound email, authentication emails, transactional emails, or other webhook endpoints
+
+Do not modify unrelated routes.
+
+--------------------------------------------------
+3. CURRENT RESEND INBOUND EMAIL FLOW
+--------------------------------------------------
+
+Use the current Resend inbound email API.
+
+Do not assume the webhook contains the complete email body.
+
+When an `email.received` webhook arrives:
+- obtain the inbound email ID from the webhook payload
+- use the Resend API to retrieve the full received email
+- retrieve the subject
+- retrieve the From sender
+- retrieve the To recipients
+- retrieve HTML content if available
+- retrieve plain text content if available
+- retrieve attachment metadata if present
+- retrieve attachments using the current Resend inbound attachment API where required
+
+Please confirm the current API shape from the installed/current Resend SDK or official API conventions before implementing.
+
+--------------------------------------------------
+4. FORWARDING RULES
+--------------------------------------------------
+
+Create a clear forwarding configuration, preferably isolated in one place.
+
+Initial mapping:
+
+{
+  "maddie@myimpact.uk": "maddie@socialvalueengine.com"
+}
+
+Make the lookup case-insensitive.
+
+Allow additional mappings to be added easily later.
+
+If an inbound recipient does not exist in the forwarding map:
+- do not forward it
+- log that no forwarding rule exists
+- return successfully rather than treating it as a server error
+
+If an email has multiple recipients at myimpact.uk:
+- determine whether one or more recipients have configured forwarding destinations
+- forward appropriately without creating duplicates
+- avoid accidentally sending the same message multiple times to the same destination
+
+--------------------------------------------------
+5. IMPORTANT: RE-SEND, DO NOT RAW FORWARD
+--------------------------------------------------
+
+Do not simply relay the original SMTP message.
+
+Create a new authenticated outgoing email through Resend.
+
+For:
+
+maddie@myimpact.uk -> maddie@socialvalueengine.com
+
+the outgoing email must be:
+
+From:
+My Impact <maddie@myimpact.uk>
+
+To:
+maddie@socialvalueengine.com
+
+Reply-To:
+the ORIGINAL sender's email address
+
+This is essential.
+
+Do not use the original external sender as the outgoing From address.
+
+The message must be authenticated as coming from myimpact.uk so SPF/DKIM/DMARC remain valid.
+
+--------------------------------------------------
+6. PRESERVE THE ORIGINAL EMAIL
+--------------------------------------------------
+
+Preserve as much of the original email as reasonably possible.
+
+Preserve:
+- original subject
+- original sender name
+- original sender email address
+- HTML body
+- plain text body
+- attachments
+- useful original recipient information
+- original CC information where appropriate
+
+Do not unnecessarily alter the original formatting.
+
+Keep the original subject unchanged where possible.
+
+Do not automatically prefix the subject with:
+Fwd:
+
+unless there is a technical reason to do so.
+
+--------------------------------------------------
+7. ADD A SMALL ORIGINAL-SENDER HEADER
+--------------------------------------------------
+
+At the top of the forwarded email body, add a small, unobtrusive line showing who originally sent the email.
+
+For HTML:
+
+Originally from: Jane Smith <jane@example.com>
+
+For plain text:
+
+Originally from: Jane Smith <jane@example.com>
+
+Keep this visually subtle.
+
+Do not replace the original email body.
+
+--------------------------------------------------
+8. HTML AND PLAIN TEXT
+--------------------------------------------------
+
+If the inbound message has both HTML and plain text:
+- preserve both
+
+If it only has HTML:
+- send HTML
+- include a sensible plain text fallback if easy to derive safely
+
+If it only has plain text:
+- send plain text
+- do not invent unnecessary HTML formatting
+
+Do not strip links or signatures.
+
+--------------------------------------------------
+9. ATTACHMENTS
+--------------------------------------------------
+
+Support forwarding attachments.
+
+For each inbound attachment:
+- retrieve it through the current Resend inbound attachment API
+- preserve filename
+- preserve MIME/content type
+- preserve attachment contents
+- attach it to the outgoing email
+
+Do not log attachment contents.
+
+If Resend's current API has limitations around attachment retrieval, implement the supported approach and clearly explain any remaining limitation when finished.
+
+A forwarding failure caused by one malformed attachment should be logged clearly.
+
+--------------------------------------------------
+10. REPLY BEHAVIOUR
+--------------------------------------------------
+
+The outgoing message must use:
+
+Reply-To = original sender
+
+Example:
+
+Original sender:
+jane@example.com
+
+Incoming recipient:
+maddie@myimpact.uk
+
+Forwarded destination:
+maddie@socialvalueengine.com
+
+Outgoing headers:
+
+From: My Impact <maddie@myimpact.uk>
+To: maddie@socialvalueengine.com
+Reply-To: jane@example.com
+
+This should mean that when Maddie presses Reply in Outlook, the reply goes to jane@example.com.
+
+--------------------------------------------------
+11. LOOP PROTECTION
+--------------------------------------------------
+
+Add sensible loop prevention.
+
+Do not forward if:
+- original sender is the same address as the forwarding destination
+- original sender is maddie@myimpact.uk
+- the message appears to have already been generated by this forwarding service
+- another obvious forwarding loop condition is detected
+
+Add a custom internal header to forwarded messages, for example:
+
+X-MyImpact-Forwarded: true
+
+If an inbound message already contains that marker, do not forward it again.
+
+Use an approach compatible with Resend's current email API.
+
+--------------------------------------------------
+12. DUPLICATE EVENT PROTECTION
+--------------------------------------------------
+
+Resend may retry webhooks.
+
+Prevent duplicate forwarding where reasonably possible.
+
+Use the Resend event ID and/or inbound email ID to make handling idempotent.
+
+If the application already has a database or persistent store suitable for this, reuse it.
+
+If no persistent store exists, implement the safest practical approach available without introducing unnecessary infrastructure.
+
+Do not create a large new database system purely for this unless required.
+
+--------------------------------------------------
+13. WEBHOOK RESPONSE BEHAVIOUR
+--------------------------------------------------
+
+Webhook handling should be reliable.
+
+Preferred flow:
+1. verify signature
+2. validate event
+3. identify inbound email ID
+4. process forwarding
+5. return an appropriate response
+
+If processing succeeds:
+- return 200
+
+If the event is irrelevant:
+- return 200
+
+If no forwarding rule exists:
+- return 200
+
+If signature verification fails:
+- return 400 or 401
+
+If a temporary upstream error occurs:
+- return an appropriate 5xx response so Resend can retry
+
+Avoid returning success when the forwarding operation genuinely failed due to a temporary error.
+
+--------------------------------------------------
+14. LOGGING
+--------------------------------------------------
+
+Add useful structured logging.
+
+Log:
+- webhook event ID
+- inbound email ID
+- inbound recipient
+- original sender
+- forwarding destination
+- whether forwarding succeeded
+- Resend outgoing email ID if available
+- errors
+
+Do NOT log:
+- complete email bodies
+- attachment contents
+- API keys
+- webhook secrets
+- sensitive headers unnecessarily
+
+--------------------------------------------------
+15. SECURITY
+--------------------------------------------------
+
+Keep all secrets server-side.
+
+Use:
+RESEND_API_KEY
+RESEND_WEBHOOK_SECRET
+
+Do not expose secrets to the browser/frontend.
+
+Verify webhook signatures before trusting payload contents.
+
+Do not allow arbitrary user-supplied forwarding destinations through this endpoint.
+
+Forward only to destinations defined in the server-side forwarding map.
+
+--------------------------------------------------
+16. ENVIRONMENT VARIABLES
+--------------------------------------------------
+
+Reuse existing variables where possible.
+
+Expected variables:
+
+RESEND_API_KEY
+RESEND_WEBHOOK_SECRET
+
+If RESEND_API_KEY already exists, reuse it.
+
+Do not create a second Resend API key variable unnecessarily.
+
+--------------------------------------------------
+17. TESTING
+--------------------------------------------------
+
+Add safe tests where appropriate.
+
+At minimum test:
+
+A. Valid inbound email
+From:
+external@example.com
+
+To:
+maddie@myimpact.uk
+
+Expected:
+sent to maddie@socialvalueengine.com
+
+Outgoing:
+From: My Impact <maddie@myimpact.uk>
+Reply-To: external@example.com
+
+B. Unknown inbound address
+To:
+unknown@myimpact.uk
+
+Expected:
+no forwarding
+200 response
+
+C. Invalid webhook signature
+Expected:
+request rejected
+
+D. Repeated webhook
+Expected:
+no duplicate forwarding where idempotency is available
+
+E. Attachment
+Expected:
+attachment preserved
+
+F. HTML email
+Expected:
+HTML preserved
+
+G. Plain text email
+Expected:
+plain text preserved
+
+H. Loop attempt
+Expected:
+message not re-forwarded
+
+--------------------------------------------------
+18. DO NOT CHANGE DNS
+--------------------------------------------------
+
+Do not make DNS changes.
+
+DNS has already been configured externally.
+
+Current state:
+- myimpact.uk inbound MX now points to Resend
+- sending remains configured through Resend
+- the application only needs to handle the webhook and re-send logic
+
+--------------------------------------------------
+19. DO NOT TOUCH EXISTING WEBHOOKS
+--------------------------------------------------
+
+There are already other Resend webhooks in the account/project.
+
+Do not disable, overwrite or modify them.
+
+This new endpoint is specifically for inbound My Impact forwarding.
+
+--------------------------------------------------
+20. FINAL OUTPUT I NEED FROM YOU
+--------------------------------------------------
+
+When implementation is complete, report back clearly with:
+
+1. Exact webhook endpoint URL
+2. Exact Resend event I should select
+3. Environment variables required
+4. Whether RESEND_API_KEY was already present and reused
+5. Whether I need to add RESEND_WEBHOOK_SECRET manually
+6. Whether attachment forwarding is fully implemented
+7. Whether HTML and plain text are both preserved
+8. How duplicate webhook delivery is handled
+9. How loop protection works
+10. Which file contains the forwarding map
+11. Exactly where I should add future forwarding rules
+12. Any limitations or caveats
+13. A short test procedure I can follow
+
+The final setup should support this immediately:
+
+maddie@myimpact.uk
+->
+maddie@socialvalueengine.com
+
+with replies going to the original sender.
