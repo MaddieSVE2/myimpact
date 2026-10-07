@@ -43,7 +43,7 @@ export async function forwardInboundHandler(req: Request, res: Response): Promis
     return;
   }
   try {
-    const { client } = await getUncachableResendClient();
+    const { client } = await getUncachableResendClient("internal");
     await forwardReceivedEmail(client, emailId, eventId);
     res.json({ ok: true });
   } catch (error) {
