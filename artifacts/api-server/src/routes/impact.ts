@@ -5,7 +5,7 @@ import {
   GetSuggestionsBody,
   SaveImpactBody,
 } from "@workspace/api-zod";
-import { db, impactRecordsTable, orgMembersTable, organisationsTable, orgMatchRatesTable, journalEntriesTable, recurringTemplatesTable, userProfilesTable, recordVerificationsTable, orgMemberConsentsTable } from "@workspace/db";
+import { db, impactRecordsTable, orgMembersTable, organisationsTable, orgMatchRatesTable, journalEntriesTable, recurringTemplatesTable, userProfilesTable, recordVerificationsTable, orgMemberConsentsTable, orgGroupMembersTable } from "@workspace/db";
 import { eq, desc, inArray, and, gte, lte, lt, sql, asc, isNotNull, ilike, or, type SQL } from "drizzle-orm";
 import { getVerifiedTotalsForOrg } from "./org.js";
 import { getOrgSharingContext, sharedRecordsCondition, recordInSharedWindow, onlyThisOrgsSubmissionsCondition, notOrgTwinCondition, REVOKED_ORG_MESSAGE } from "../lib/orgSharing.js";
@@ -44,6 +44,8 @@ import {
   computeNextDueDate,
   computeCurrentOccurrence,
 } from "../lib/recurringSchedule.js";
+import { defaultGroupFor } from "../lib/orgGroups.js";
+import { resolveReportScope, groupCondition, type ReportScope } from "../lib/orgReportScope.js";
 
 const router: IRouter = Router();
 
@@ -661,7 +663,7 @@ router.post("/save", authenticate, async (req: AuthenticatedRequest, res) => {
 
     const [inserted] = await db
       .insert(impactRecordsTable)
-      .values({ userId, ...newValues })
+      .values({ userId, orgGroupId: await defaultGroupFor(userId), ...newValues })
       .returning();
     record = inserted;
 
@@ -1246,6 +1248,8 @@ router.get("/history", authenticate, async (req: AuthenticatedRequest, res) => {
 
   const formatted = deduped.map((r) => ({
     id: String(r.id),
+    // The organisation group this activity counts for (null = none).
+    orgGroupId: r.orgGroupId ?? null,
     userId: r.userId,
     name: r.name,
     period: r.periodLabel ?? null,
@@ -1309,12 +1313,20 @@ function parseResultJson(raw: unknown): StoredResultJson {
   };
 }
 
-async function computeOrgStats(orgId: string, from?: Date, to?: Date) {
+async function computeOrgStats(orgId: string, from?: Date, to?: Date, scope?: ReportScope) {
   const members = await db.query.orgMembersTable.findMany({
     where: and(eq(orgMembersTable.orgId, orgId), eq(orgMembersTable.status, "active")),
   });
 
-  const memberIds = members.map(m => m.userId);
+  // A group report counts that group's members; otherwise the organisation's.
+  let memberIds = members.map(m => m.userId);
+  if (scope?.groupIds) {
+    const inGroups = new Set(
+      (await db.select({ userId: orgGroupMembersTable.userId }).from(orgGroupMembersTable)
+        .where(inArray(orgGroupMembersTable.groupId, scope.groupIds))).map((m) => m.userId),
+    );
+    memberIds = memberIds.filter((id) => inGroups.has(id));
+  }
 
   // For consented-logging orgs, only records from consenting members within
   // each member's shared window count. Explicit orgs keep legacy behaviour.
@@ -1325,7 +1337,7 @@ async function computeOrgStats(orgId: string, from?: Date, to?: Date) {
   if (sharedCondition) {
     const fromCondition = from ? gte(impactRecordsTable.entryDate, from) : undefined;
     const toCondition = to ? lt(impactRecordsTable.entryDate, to) : undefined;
-    records = await db.select().from(impactRecordsTable).where(and(sharedCondition, fromCondition, toCondition));
+    records = await db.select().from(impactRecordsTable).where(and(sharedCondition, fromCondition, toCondition, scope ? groupCondition(scope) : undefined));
   }
 
   const totalRecords = records.length;
@@ -1390,19 +1402,14 @@ router.get("/org-stats", authenticate, async (req: AuthenticatedRequest, res) =>
   try {
     const userId = req.user!.id;
 
-    const membership = await db.query.orgMembersTable.findFirst({
-      where: eq(orgMembersTable.userId, userId),
-    });
-
-    if (!membership) {
-      res.status(404).json({ error: "You are not a member of any organisation." });
+    // Managers see the organisation or one group; leads only their groups.
+    const scoped = await resolveReportScope(userId, req.query.groupId);
+    if (!scoped.ok) {
+      res.status(scoped.status).json({ error: scoped.error });
       return;
     }
-
-    if (membership.role !== "manager") {
-      res.status(403).json({ error: "Only organisation managers can access org statistics." });
-      return;
-    }
+    const scope = scoped.scope;
+    const membership = { orgId: scope.orgId };
 
     const sharingCtx = await getOrgSharingContext(membership.orgId);
     if (sharingCtx.revoked) {
@@ -1434,8 +1441,8 @@ router.get("/org-stats", authenticate, async (req: AuthenticatedRequest, res) =>
     }
 
     const [stats, verified] = await Promise.all([
-      computeOrgStats(membership.orgId, from, to),
-      getVerifiedTotalsForOrg(membership.orgId, from, to),
+      computeOrgStats(membership.orgId, from, to, scope),
+      getVerifiedTotalsForOrg(membership.orgId, from, to, scope),
     ]);
 
     // Server-side dashboard-section gating (super-admin controlled).
@@ -1745,6 +1752,7 @@ interface TemplateRow {
   occurrenceDonationsGBP?: string | null;
   usualLocationJson?: unknown;
   sharingOrgId?: string | null;
+  sharingGroupId?: string | null;
   lastSkippedAt?: Date | null;
   createdAt: Date;
 }
@@ -1810,6 +1818,8 @@ function serializeTemplate(row: TemplateRow, now: Date) {
     occurrenceDonationsGBP: row.occurrenceDonationsGBP != null ? Number(row.occurrenceDonationsGBP) : 0,
     usualLocation: row.usualLocationJson ?? null,
     sharingOrgId: row.sharingOrgId ?? null,
+    // The group this activity's occurrences count for (lib/orgGroups.ts).
+    sharingGroupId: row.sharingGroupId ?? null,
     occurrencesPerYear: OCCURRENCES_PER_YEAR[cadence],
     anchorDate: row.anchorDate.toISOString(),
     lastConfirmedAt: row.lastConfirmedAt ? row.lastConfirmedAt.toISOString() : null,
@@ -2156,9 +2166,10 @@ router.post("/templates/:id/confirm", authenticate, async (req: AuthenticatedReq
     });
   }
   if (inserts.length > 0) {
+    const orgGroupId = await defaultGroupFor(userId);
     const created = await db
       .insert(impactRecordsTable)
-      .values(inserts)
+      .values(inserts.map((i) => ({ ...i, orgGroupId })))
       .returning({ id: impactRecordsTable.id });
     await autoVerifyRecordsForUser(userId, created.map((r) => r.id));
   }
@@ -2302,6 +2313,9 @@ router.post("/templates/:id/log-occurrence", authenticate, async (req: Authentic
     | { kind: "not_due" }
     | { kind: "duplicate"; existingId: number }
     | { kind: "logged"; record: typeof impactRecordsTable.$inferSelect; template: TemplateRow | null };
+  // The group this occurrence counts for: the remembered choice, else the
+  // member's only group (lib/orgGroups.ts).
+  const occurrenceGroupId = await defaultGroupFor(userId, row.sharingGroupId);
   const txOutcome: TxOutcome = await db.transaction(async (tx) => {
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtext(${userId}), ${id})`,
@@ -2345,6 +2359,7 @@ router.post("/templates/:id/log-occurrence", authenticate, async (req: Authentic
       .insert(impactRecordsTable)
       .values({
         userId,
+        orgGroupId: occurrenceGroupId,
         name: row.label,
         periodLabel: calendarMonthLabel(occurrenceDate),
         totalValue: String(result.totalValue),
@@ -2740,9 +2755,10 @@ router.post("/year-rollover", authenticate, async (req: AuthenticatedRequest, re
   }
 
   if (inserts.length > 0) {
+    const orgGroupId = await defaultGroupFor(userId);
     const created = await db
       .insert(impactRecordsTable)
-      .values(inserts)
+      .values(inserts.map((i) => ({ ...i, orgGroupId })))
       .returning({ id: impactRecordsTable.id });
     await autoVerifyRecordsForUser(userId, created.map((r) => r.id));
   }
