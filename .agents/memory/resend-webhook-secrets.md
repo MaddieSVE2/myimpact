@@ -7,4 +7,4 @@ Each webhook endpoint created in the Resend dashboard has its own Svix signing s
 
 **Why:** The owner initially pasted the sve-mailer endpoint's secret for the my-impact bounce webhook; signature verification would have rejected every real event.
 
-**How to apply:** Register each new webhook URL independently and store its secret under a unique environment key. The existing deliverability endpoint uses `RESEND_WEBHOOK_SECRET`; inbound forwarding uses `RESEND_INBOUND_FORWARD_WEBHOOK_SECRET`. Both require raw body before express.json; inbound forwarding uses the current Resend SDK verifier. When its secret is unset, the endpoint returns 503.
+**How to apply:** Register each new webhook URL independently and store its secret under a unique environment key. The existing delivery-status and member-reply endpoint uses `RESEND_WEBHOOK_SECRET` and requires raw body before express.json. Do not reuse another app's or endpoint's signing secret.

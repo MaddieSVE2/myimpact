@@ -1,5 +1,7 @@
 import { pgTable, text, timestamp, primaryKey } from "drizzle-orm/pg-core";
 
+// Retired feature: keep its historical schema so schema synchronization does
+// not delete existing forwarding logs. No application code uses this table.
 export const inboundForwardsTable = pgTable("inbound_forwards", {
   emailId: text("email_id").notNull(),
   destination: text("destination").notNull(),
