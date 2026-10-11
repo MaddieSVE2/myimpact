@@ -219,12 +219,16 @@ function serializeInitialData(payload) {
 }
 
 function injectRootMarkup(html, body, initialData) {
+  // The shell is the prerendered homepage, whose root carries
+  // data-prerendered="/". The slug page replaces it without that marker, so
+  // the client draws this page itself rather than reusing the markup.
+  const rootMatch = /<div id="root"[^>]*>/.exec(html);
+  if (!rootMatch) return html;
+  const rootStart = rootMatch.index;
   const rootOpen = '<div id="root">';
-  const rootStart = html.indexOf(rootOpen);
-  if (rootStart < 0) return html;
 
   const tagPattern = /<div\b[^>]*>|<\/div>/gi;
-  tagPattern.lastIndex = rootStart + rootOpen.length;
+  tagPattern.lastIndex = rootStart + rootMatch[0].length;
   let depth = 1;
   let match;
   while ((match = tagPattern.exec(html))) {
@@ -424,6 +428,17 @@ const server = createServer(async (req, res) => {
 
   const pathname = req.url.split("?")[0];
   setSecurityHeaders(res);
+
+  // One address for everyone: www.myimpact.uk goes to myimpact.uk, keeping
+  // the path and query. (API calls on www go straight to the API server.)
+  const host = String(req.headers.host ?? "").toLowerCase();
+  if (host.startsWith("www.")) {
+    res.statusCode = 301;
+    res.setHeader("Location", `https://${host.slice(4)}${req.url}`);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.end();
+    return;
+  }
 
   // ── SSR metadata injection for slug routes ──────────────────────────────────
   // Must run before the static-file check because /profile/:slug and
