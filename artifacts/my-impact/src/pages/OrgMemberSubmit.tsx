@@ -10,8 +10,8 @@ import { useAuth } from "@/lib/auth-context";
 import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
 import { NumberInput } from "@/components/ui/number-input";
 import EvidenceLightbox, { type EvidenceLightboxData } from "@/components/EvidenceLightbox";
+import { BASE } from "@/lib/api";
 
-const BASE = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
 
 const SOMETHING_ELSE_ID = "something_else";
 
@@ -135,6 +135,9 @@ function calcBreakdown(act: ActivityItem, line: SelectedLine): string {
   return `${line.quantity.toLocaleString("en-GB")} ${act.unitLabel} × ${rate}/${sing}`;
 }
 
+// One empty list for "no data yet", so memos don't recompute every render.
+const NO_ITEMS: never[] = [];
+
 export default function OrgMemberSubmit() {
   const [, setLocation] = useLocation();
   const { user, isLoading: authLoading } = useAuth();
@@ -153,7 +156,6 @@ export default function OrgMemberSubmit() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [createdRecordId, setCreatedRecordId] = useState<number | null>(null);
-  const [personalRecordId, setPersonalRecordId] = useState<number | null>(null);
   const [submittedStatus, setSubmittedStatus] = useState<"pending" | "approved" | null>(null);
   const [mySubs, setMySubs] = useState<MySubmission[] | null>(null);
   const [mySubsError, setMySubsError] = useState<string | null>(null);
@@ -199,7 +201,7 @@ export default function OrgMemberSubmit() {
     loadMySubs();
   }, [user, orgData?.org, loadMySubs]);
 
-  const activities = activitiesData?.activities ?? [];
+  const activities = activitiesData?.activities ?? NO_ITEMS;
   const categories = activitiesData?.categories ?? [];
   const activitiesById = useMemo(() => {
     const m = new Map<string, ActivityItem>();
@@ -455,7 +457,6 @@ export default function OrgMemberSubmit() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error ?? "Submission failed.");
       setCreatedRecordId(data?.record?.id ?? null);
-      setPersonalRecordId(data?.record?.personalRecordId ?? null);
       setSubmittedStatus(data?.record?.verificationStatus === "pending" ? "pending" : "approved");
       setWithdrawn(false);
       setWithdrawError(null);
@@ -1561,7 +1562,6 @@ export default function OrgMemberSubmit() {
                 setEvidence([]);
                 setEvidenceError(null);
                 setCreatedRecordId(null);
-                setPersonalRecordId(null);
                 setSubmittedStatus(null);
                 setWithdrawn(false);
                 setWithdrawError(null);

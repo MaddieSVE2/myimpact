@@ -12,7 +12,7 @@
  */
 
 import { readFileSync, mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PRERENDER_PAGES, DEFAULT_OG_IMAGE } from "./src/lib/page-metadata.ts";
 import { pathToFileURL } from "node:url";
@@ -169,6 +169,17 @@ async function main(): Promise<void> {
       // Also patch the root shell itself so non-prerendered SPA routes benefit.
       writeFileSync(indexPath, template, "utf-8");
     }
+  }
+
+  // Other app pages (history, results and the like) depend on who is signed
+  // in, so they get this shell with an empty root and draw themselves once
+  // their code has loaded (serve.mjs). Serving them the homepage instead
+  // would flash its content first.
+  if (template.includes('<div id="root"></div>')) {
+    // The homepage chunk is no use to these pages.
+    const shell = template.replace(/\s*<link rel="modulepreload" crossorigin href="\/assets\/Intro-[^"]*" \/>/, "");
+    writeFileSync(join(DIST, "app-shell.html"), shell, "utf-8");
+    console.log(`[prerender] wrote ${join(DIST, "app-shell.html")}`);
   }
 
   const serverEntry = join(__dirname, "dist", "server", "entry-server.js");

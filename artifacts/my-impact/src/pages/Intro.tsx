@@ -1,7 +1,7 @@
 import { SECTION_MAX_WIDTH } from "@/lib/layout";
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
 import { PageMeta } from "@/components/PageMeta";
 import { HOME_META, FAQ_ITEMS, HOMEPAGE_JSON_LD } from "@/lib/page-metadata";
@@ -322,9 +322,9 @@ function TestimonialsCarousel() {
 
   useEffect(() => {
     if (paused) return;
-    const t = setInterval(() => go(1), 5500);
+    const t = setInterval(() => setCurrent(c => (c + 1) % n), 5500);
     return () => clearInterval(t);
-  }, [paused]);
+  }, [paused, n]);
 
   // Compute each card's offset from the center, normalised to [-floor(n/2), floor(n/2)]
   const getOffset = (i: number): number => {

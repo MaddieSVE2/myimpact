@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency } from "@/lib/utils";
 import { motion } from "framer-motion";
-import { BarChart2, Users, TrendingUp, Clock, Building2, ArrowRight, KeyRound, ShieldCheck, Lock, ChevronDown, Search, Link2, Download, Calendar, HandCoins, FileSpreadsheet, Plus, X as XIcon, Copy, AlertCircle, CreditCard, BadgeCheck, CheckCircle2, XCircle } from "lucide-react";
+import { BarChart2, Users, TrendingUp, Clock, Building2, ArrowRight, KeyRound, ShieldCheck, Lock, ChevronDown, Search, Link2, Download, Calendar, HandCoins, FileSpreadsheet, Plus, X as XIcon, AlertCircle, CreditCard, BadgeCheck, XCircle } from "lucide-react";
 import { CopyButton } from "@/components/CopyField";
 import { Link, useLocation } from "wouter";
 import { OrgDemoButton } from "@/components/OrgDemoModal";
@@ -21,8 +21,8 @@ import { VerificationQueue } from "@/components/VerificationQueue";
 import { useAuth } from "@/lib/auth-context";
 import { OrgMemberActionCards } from "@/components/OrgMemberActionCards";
 import { MyGroupsCard } from "@/components/org/MyGroupsCard";
+import { BASE, apiJson } from "@/lib/api";
 
-const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 interface OrgBranding {
   logoUrl: string | null;
@@ -109,9 +109,7 @@ function useMyOrg() {
   return useQuery<{ org: OrgInfo | null }>({
     queryKey: ["my-org"],
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/org/my`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load");
-      return res.json();
+      return apiJson(`/api/org/my`, { errorMessage: "Failed to load" });
     },
   });
 }
@@ -170,9 +168,7 @@ function useJoinLink(enabled: boolean) {
     queryKey: ["org-join-link"],
     enabled,
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/org/my-join-link`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load");
-      return res.json();
+      return apiJson(`/api/org/my-join-link`, { errorMessage: "Failed to load" });
     },
   });
 }
@@ -224,9 +220,7 @@ function useMemberSubmissions(enabled: boolean, source: SourceFilter) {
     queryKey: ["org-member-submissions", source],
     enabled,
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/org/member-submissions?source=${source}`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load member submissions");
-      return res.json();
+      return apiJson(`/api/org/member-submissions?source=${source}`, { errorMessage: "Failed to load member submissions" });
     },
   });
 }
@@ -514,20 +508,6 @@ function MemberSubmissionsPanel() {
   );
 }
 
-
-function StatCard({ icon: Icon, label, value, sub }: { icon: any; label: string; value: string; sub?: string }) {
-  return (
-    <div className="bg-white border border-border rounded-xl p-5">
-      <div className="flex items-center gap-2 mb-3">
-        <Icon className="w-4 h-4 text-primary" />
-        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{label}</p>
-      </div>
-      <p className="text-2xl font-display font-bold text-foreground">{value}</p>
-      {sub && <p className="text-xs text-muted-foreground mt-1">{sub}</p>}
-    </div>
-  );
-}
-
 interface OrgListItem {
   id: string;
   name: string;
@@ -537,9 +517,7 @@ function useOrgList() {
   return useQuery<{ orgs: OrgListItem[] }>({
     queryKey: ["org-list"],
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/org/list`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load organisations");
-      return res.json();
+      return apiJson(`/api/org/list`, { errorMessage: "Failed to load organisations" });
     },
   });
 }
@@ -634,9 +612,7 @@ function MemberConsentCard({ orgName }: { orgName: string }) {
   }>({
     queryKey: ["my-org-consent"],
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/org/my/consent`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load consent");
-      return res.json();
+      return apiJson(`/api/org/my/consent`, { errorMessage: "Failed to load consent" });
     },
     retry: false,
   });
@@ -932,6 +908,9 @@ function JoinOrgPanel() {
     if (fromInviteLink && canResolveInvite && code && step === "entry" && !validateMutation.isPending) {
       validateMutation.mutate({ inviteCode: code, orgId: selectedOrg?.id });
     }
+    // Deliberately not on validateMutation: re-running when it settles would
+    // retry a failed invite code in a loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromInviteLink, resolveOrgFromCode, selectedOrg, code, step]);
 
   const joinMutation = useMutation({
@@ -1301,9 +1280,7 @@ function useMatchRates(enabled: boolean) {
     queryKey: ["org-match-rates"],
     enabled,
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/org/match/rates`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load match rates");
-      return res.json();
+      return apiJson(`/api/org/match/rates`, { errorMessage: "Failed to load match rates" });
     },
   });
 }
@@ -1674,9 +1651,7 @@ function BillingSection() {
   const { data: sub, isLoading } = useQuery<SubscriptionSnapshot>({
     queryKey: ["billing-subscription"],
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/billing/subscription`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load subscription");
-      return res.json();
+      return apiJson(`/api/billing/subscription`, { errorMessage: "Failed to load subscription" });
     },
   });
 

@@ -198,7 +198,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 
 function Redirect({ to }: { to: string }) {
   const [, setLocation] = useLocation();
-  useEffect(() => { setLocation(to, { replace: true }); }, [to]);
+  useEffect(() => { setLocation(to, { replace: true }); }, [to, setLocation]);
   return null;
 }
 
@@ -525,6 +525,8 @@ export const PRERENDERED_ROUTE_PAGES: Record<string, PreloadableLazy<ComponentTy
   "/org/types/consented-logging": OrgTypeConsentedLogging,
   "/suggestions": Suggestions,
   "/404": NotFound,
+  "/login": Login,
+  "/wizard/actions": ActionsStep,
 };
 
 function App() {
