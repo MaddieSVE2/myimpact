@@ -36,6 +36,10 @@ jobs:
       APP_URL: http://localhost:24656
       ALLOWED_ORIGINS: http://localhost:24656
       CI: "1"
+      # The API won't start without these. Nothing reachable is behind them:
+      # tests must not depend on the AI service.
+      AI_INTEGRATIONS_OPENAI_BASE_URL: http://127.0.0.1:9
+      AI_INTEGRATIONS_OPENAI_API_KEY: e2e-placeholder
 
     steps:
       - uses: actions/checkout@v7
@@ -51,6 +55,14 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # The migrations assume the original tables (users and the rest), which
+      # were created before migrations existed, so they can't build a
+      # database from empty. Create the tables from the schema first; every
+      # migration then applies cleanly on top. Safe here because the
+      # database is empty, so push has nothing to ask about.
+      - name: Create tables from the schema
+        run: pnpm --filter @workspace/db run push-force
 
       - name: Run migrations
         run: pnpm --filter @workspace/db run migrate
