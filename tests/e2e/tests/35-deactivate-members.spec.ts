@@ -242,6 +242,8 @@ test.describe("Spec 35 — deactivating members", () => {
     const pub = (await (await manager.request.get(`/api/org-share/${link}`)).json()) as { sections: { summary: { totalHours: number } } };
     expect(pub.sections.summary.totalHours).toBe(5);
 
+    // Stop page-view requests before erasing the users they refer to.
+    for (const page of [manager, inside, earlier]) await page.context().close();
     for (const address of [managerAddress, insideAddress, earlierAddress]) await api.resetUser(address);
   });
 

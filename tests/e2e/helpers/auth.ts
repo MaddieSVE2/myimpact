@@ -18,7 +18,9 @@ export async function signInWithMagicLink(
   api: TestApi,
   email: string,
 ): Promise<void> {
-  await page.goto("/login");
+  // Wait for the document, then the form below, rather than unrelated assets
+  // finishing on a cold Vite server while other validation builds are running.
+  await page.goto("/login", { waitUntil: "domcontentloaded", timeout: 60_000 });
 
   // Fill the email and submit the request-link form. (No birth date here —
   // the age gate now runs after the magic link is confirmed.)

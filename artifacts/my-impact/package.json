@@ -90,6 +90,6 @@
     "sharp": "^0.35.5",
     "tailwindcss": "catalog:",
     "vite": "catalog:",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

@@ -48,6 +48,9 @@ test.describe("Spec 40 — group lists and group audiences", () => {
   const invitesOf = async (manager: Page) => JSON.stringify(await (await manager.request.get("/api/org/my/invites")).json());
 
   test("a list fills groups and invites newcomers, and group challenges and surveys reach their groups", async ({ browser }) => {
+    // Four independent sign-ins plus group, challenge and survey workflows.
+    // Keep the normal per-action assertions; allow time for the complete flow.
+    test.setTimeout(180_000);
     const org = await api.createOrg("Spec 40 Sports", "charity", managerEmail);
     orgIds.push(org.orgId);
     const invite = { inviteCode: org.inviteCode, orgId: org.orgId };

@@ -50,23 +50,23 @@ args = "accessibility"
 name = "e2e"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "E2E_MANAGED_SERVERS=1 E2E_TEST_MODE=1 E2E_API_PORT=5000 E2E_WEB_PORT=3000 pnpm --filter @workspace/e2e exec playwright test"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock /tmp/my-impact-lighthouse-ci.lock bash -lc 'E2E_MANAGED_SERVERS=1 E2E_TEST_MODE=1 E2E_API_PORT=5000 E2E_WEB_PORT=3000 pnpm --filter @workspace/e2e exec playwright test'"
 
 [[workflows.workflow]]
 name = "build"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "pnpm -r --if-present run build"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock /tmp/my-impact-lighthouse-ci.lock pnpm -r --if-present run build"
 
 [[workflows.workflow]]
 name = "lighthouse"

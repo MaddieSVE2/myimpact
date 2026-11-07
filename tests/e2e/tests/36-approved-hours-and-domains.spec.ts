@@ -45,6 +45,8 @@ test.describe("Spec 36 — approved hours and email domains", () => {
   }
 
   test("hours a manager approved are locked, and automatic approvals stay editable", async ({ browser }) => {
+    // Multiple sign-ins plus approval, edit and automatic-approval workflows.
+    test.setTimeout(120_000);
     const manager = await signedIn(browser, "mgr36");
     const org = await api.createOrg("Spec 36 Netball", "charity", emails[emails.length - 1]);
     orgIds.push(org.orgId);

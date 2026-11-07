@@ -41,3 +41,38 @@ test("Lighthouse YAML loader rejects unsafe JavaScript tags", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Sentry's upgraded glob supports sync, async and cancelled walks", async () => {
+  const requireFromWeb = createRequire(
+    path.resolve(__dirname, "../artifacts/my-impact/package.json"),
+  );
+  const requireFromPlugin = createRequire(requireFromWeb.resolve("@sentry/vite-plugin"));
+  const requireFromBundler = createRequire(requireFromPlugin.resolve("@sentry/bundler-plugins/package.json"));
+  const { glob, globSync } = requireFromBundler("glob");
+  const root = mkdtempSync(path.join(os.tmpdir(), "sentry-glob-"));
+  try {
+    writeFileSync(path.join(root, "app.js"), "");
+    writeFileSync(path.join(root, "app.js.map"), "{}");
+    const options = { cwd: root };
+    assert.deepEqual(globSync("**/*.js.map", options), ["app.js.map"]);
+    assert.deepEqual(await glob("**/*.js.map", options), ["app.js.map"]);
+    const controller = new AbortController();
+    controller.abort(new Error("cancelled walk"));
+    await assert.rejects(
+      glob("**/*", { ...options, signal: controller.signal }),
+      /cancelled walk/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("ESLint's upgraded minimatch preserves matching and optimized glob handling", () => {
+  const requireFromEslint = createRequire(require.resolve("eslint"));
+  const { minimatch, Minimatch } = requireFromEslint("minimatch");
+  assert.equal(minimatch("src/app.ts", "**/*.{ts,tsx}"), true);
+  assert.equal(minimatch("src/app.js", "**/*.{ts,tsx}"), false);
+  const matcher = new Minimatch("src/**/*.ts", { optimizationLevel: 2 });
+  assert.equal(matcher.match("src/lib/app.ts"), true);
+  assert.equal(matcher.match("src/lib/app.js"), false);
+});
