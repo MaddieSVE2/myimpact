@@ -140,7 +140,7 @@ const SECTIONS: CollapsibleSection[] = [
     summary: "A social value estimate and a contribution's verification status tell you different things.",
     content: (
       <>
-        <p>Contributions are <strong>self-reported</strong>, which means the person recording an activity supplies the information. A calculated social value figure does not, by itself, mean that a third party has checked the contribution.</p>
+        <p>Participants report their own hours, and organisations can verify the hours shared with them.</p>
         <p style={{ marginTop: 12 }}>Three measures are already in place to keep numbers credible:</p>
         <ul style={{ marginTop: 14, paddingLeft: 22, display: "flex", flexDirection: "column", gap: 10 }}>
           <li>
@@ -349,7 +349,7 @@ export default function Methodology() {
                 The total combines activity impact, time valued at the National Living Wage, donations and an illustrative personal-growth allowance. The breakdown shows how much each part contributes.
               </li>
               <li>
-                People supply the information about their contributions. The resulting estimate should be read alongside the record's verification status and any supporting evidence.
+                Participants report their own hours, and organisations can verify the hours shared with them.
               </li>
             </ol>
           </div>
