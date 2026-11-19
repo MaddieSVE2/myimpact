@@ -48,7 +48,7 @@ const DARK_MUTED = "#4A5568";
 const s = StyleSheet.create({
   page: { backgroundColor: CREAM, fontFamily: "DM Sans", padding: 0 },
   coverPage: { backgroundColor: NAVY, fontFamily: "DM Sans", padding: 0 },
-  pageInner: { padding: 48, flex: 1 },
+  pageInner: { padding: 40, flex: 1 },
   coverInner: { padding: 48, flex: 1, justifyContent: "space-between" },
 
   logoRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
@@ -66,7 +66,6 @@ const s = StyleSheet.create({
     color: WHITE, fontSize: 38, fontFamily: "Outfit", fontWeight: "bold",
     letterSpacing: -1, lineHeight: 1.1, marginBottom: 18, maxWidth: 380,
   },
-  coverHeadlineAccent: { color: ORANGE },
   coverBlurb: { color: "rgba(255,255,255,0.7)", fontSize: 13, lineHeight: 1.65, maxWidth: 400 },
   coverFooter: {
     flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end",
@@ -127,8 +126,8 @@ const s = StyleSheet.create({
   },
 
   bioCard: {
-    backgroundColor: WHITE, borderRadius: 8, padding: 12,
-    borderWidth: 1, borderColor: CREAM_BORDER, marginBottom: 8,
+    backgroundColor: WHITE, borderRadius: 8, padding: 10,
+    borderWidth: 1, borderColor: CREAM_BORDER, marginBottom: 6,
   },
   bioName: { fontSize: 11, fontFamily: "Outfit", fontWeight: "bold", color: NAVY, marginBottom: 2 },
   bioRole: { fontSize: 9.5, color: ORANGE, fontFamily: "DM Sans", fontWeight: "bold", marginBottom: 4 },
@@ -168,12 +167,12 @@ const PILLARS = [
   {
     title: "3. Donations",
     formula: "Sum of money donated",
-    body: "The direct monetary value of charitable donations users have logged. We do not multiply or weight donations.",
+    body: "Charitable donations are included at the amount recorded, without applying a multiplier or weighting.",
   },
   {
     title: "4. Personal growth",
     formula: "Total volunteer hours × £15/hour",
-    body: "The employer-valued skills premium from volunteering, based on NCVO Time Well Spent (2023), which found employers value volunteering experience at an average £1,500/year — equivalent to £15/hour for someone giving 100 hours.",
+    body: "An illustrative allowance for skills gained through volunteering. NCVO's Time Well Spent (2023) describes volunteers' reported skills and employment benefits, but does not establish the £15/hour rate used here.",
   },
 ];
 
@@ -199,7 +198,7 @@ const ADVISORY = {
   chair: {
     name: "David Emerson CBE",
     role: "Chair, My Impact Advisory Group",
-    detail: "Chair of Carnegie UK. Former CEO of the Association of Charitable Foundations for 15 years. Former chair of three UK foundations and charities.",
+    detail: "David chairs Carnegie UK and was CEO of the Association of Charitable Foundations for 15 years. He has also chaired three UK foundations and charities.",
   },
   members: [
     { name: "Lucinda Yeadon", role: "Former Leeds City Councillor for Kirkstall Ward (2008–2018), including three years as Deputy Leader." },
@@ -264,13 +263,12 @@ function CoverPage({ date }: { date: string }) {
         <View style={s.coverHero}>
           <Text style={s.coverEyebrow}>METHODOLOGY &amp; EVIDENCE PACK</Text>
           <Text style={s.coverHeadline}>
-            Where every number{"\n"}
-            <Text style={s.coverHeadlineAccent}>actually comes from.</Text>
+            Methodology{"\n"}and evidence
           </Text>
           <Text style={s.coverBlurb}>
-            How My Impact converts everyday acts of contribution into a defensible monetary
-            figure: SROI methodology, accredited Social Value Engine proxies, UN SDG mapping,
-            verification approach, field-evidence quotes, and the citations behind every number.
+            An explanation of how My Impact estimates social value, including the calculation
+            methods, sources and limitations, links to the UN Sustainable Development Goals,
+            feedback from pilot participants and information about the advisory group.
           </Text>
         </View>
 
@@ -295,17 +293,17 @@ function MethodologyPage({ page, total }: { page: number; total: number }) {
           </View>
         </View>
 
-        <Text style={s.sectionEyebrow}>IN PLAIN ENGLISH</Text>
-        <Text style={s.sectionH2}>The four-line version, before the detail.</Text>
+        <Text style={s.sectionEyebrow}>OVERVIEW</Text>
+        <Text style={s.sectionH2}>How the calculation works</Text>
         <View style={{ marginBottom: 18 }}>
-          <Bullet><Text style={{ fontWeight: "bold" }}>We use the Social Value Engine.</Text> The UK's accredited library of social value proxies, used by councils and universities. We do not invent monetary values.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>Each activity is tagged to one UN SDG.</Text> One activity, one Goal — no double counting across Goals.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>We add four pillars.</Text> Activity impact, time at the National Living Wage, donations, and a personal-growth premium. The breakdown is always shown.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>Today, contributions are self-reported.</Text> Org-side hours verification is on the roadmap and will give every record a verified status.</Bullet>
+          <Bullet>Activity values are estimates based on published research and the Social Value Engine. The separate £15/hour personal-growth assumption is illustrative rather than a published NCVO rate.</Bullet>
+          <Bullet>Each activity is assigned to the UN Sustainable Development Goal it supports most directly, so it is not counted again under other goals.</Bullet>
+          <Bullet>The total combines activity impact, time valued at the National Living Wage, donations and an illustrative personal-growth allowance, with a breakdown of each part.</Bullet>
+          <Bullet>People supply the information about their contributions. The estimate should be read alongside the record's verification status and any supporting evidence.</Bullet>
         </View>
 
         <Text style={s.sectionEyebrow}>HOW VALUE IS CALCULATED</Text>
-        <Text style={s.sectionH2}>The four-pillar formula.</Text>
+        <Text style={s.sectionH2}>The four parts of the calculation</Text>
         {PILLARS.map((p) => (
           <View key={p.title} style={s.pillarCard}>
             <Text style={s.pillarTitle}>{p.title}</Text>
@@ -333,39 +331,39 @@ function SourcesPage({ page, total }: { page: number; total: number }) {
         </View>
 
         <Text style={s.sectionEyebrow}>WHERE THE PROXIES COME FROM</Text>
-        <Text style={s.sectionH2}>Sourced, never invented.</Text>
+        <Text style={s.sectionH2}>Sources of activity values</Text>
         <View style={{ marginBottom: 16 }}>
-          <Bullet><Text style={{ fontWeight: "bold" }}>The Social Value Engine</Text> — UK accredited platform, grounded in HM Treasury Green Book methodology and Social Value International standards. Most activity values come from its proxy list, which names the original source for each: Power to Change, DCMS, Sport England, Pro Bono Economics and Volunteer Scotland among them.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>GOV.UK and public-sector sources</Text> — Standard UK Landfill Tax, National Living Wage, NHS Blood and Transplant's price list, GMCA unit-cost database.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>Other UK sources</Text> — Coram Family and Childcare's Holiday Childcare Survey, the British Heart Foundation's estimate for a donated bag, NCVO Time Well Spent.</Bullet>
+          <Bullet><Text style={{ fontWeight: "bold" }}>The Social Value Engine:</Text> a social value measurement platform whose approach draws on HM Treasury's Green Book and Social Value International principles. Most activity values come from its proxy list, which names sources including Power to Change, DCMS, Sport England, Pro Bono Economics and Volunteer Scotland.</Bullet>
+          <Bullet><Text style={{ fontWeight: "bold" }}>Government and public-sector data:</Text> UK Landfill Tax and National Living Wage rates, NHS Blood and Transplant's price list, and the Greater Manchester Combined Authority unit-cost database.</Bullet>
+          <Bullet><Text style={{ fontWeight: "bold" }}>Other UK sources:</Text> Coram Family and Childcare's Holiday Childcare Survey, the British Heart Foundation's estimate for a donated bag, and NCVO's Time Well Spent.</Bullet>
         </View>
 
         <Text style={s.sectionEyebrow}>UN SDG MAPPING</Text>
-        <Text style={s.sectionH2}>One activity, one Goal.</Text>
+        <Text style={s.sectionH2}>Assigning activities to a primary goal</Text>
         <Text style={s.bodyText}>
           Every activity is tagged with the single UN Sustainable Development Goal it
           contributes to most directly. We do not double-count across Goals, even when an
           activity is plausibly relevant to several. The proxy value must measure an outcome
-          the SDG is concerned with — conservation volunteering, for example, is tagged Life on
+          the SDG is concerned with. Conservation volunteering, for example, is tagged Life on
           Land rather than Decent Work.
         </Text>
 
         <Text style={{ ...s.sectionEyebrow, marginTop: 6 }}>VERIFICATION</Text>
-        <Text style={s.sectionH2}>Honest about the present, building toward verified.</Text>
+        <Text style={s.sectionH2}>Understanding verification</Text>
         <Text style={s.bodyText}>
-          Today, every figure is self-reported. Three measures keep numbers credible:
-          conservative defaults and frequency caps, conservative proxy choice where multiples
-          exist, and single-SDG attribution. Org-side hours verification is on the roadmap and
-          will let funder reports show only verified contributions.
+          People supply the information about the activities they record. A calculated social
+          value figure does not, by itself, mean a third party has checked the contribution.
+          Conservative defaults, activity guidance and assigning each activity to one goal
+          help reduce overstatement, but do not replace supporting evidence or verification.
         </Text>
 
         <Text style={{ ...s.sectionEyebrow, marginTop: 6 }}>UNCERTAINTY</Text>
-        <Text style={s.sectionH2}>Estimates, not invoices.</Text>
+        <Text style={s.sectionH2}>Interpreting the estimates</Text>
         <View>
-          <Bullet><Text style={{ fontWeight: "bold" }}>Rounded</Text> to whole pounds in the UI; calculations carry two decimal places to avoid drift.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>Conservative defaults</Text> set at the lower end of typical participation.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>Per-activity transparency</Text> — every activity shows its proxy source, year and unit.</Bullet>
-          <Bullet><Text style={{ fontWeight: "bold" }}>Refresh cadence</Text> — proxies reviewed at least annually and refreshed when sources update.</Bullet>
+          <Bullet>Totals are displayed in whole pounds, while calculations use two decimal places to reduce rounding differences.</Bullet>
+          <Bullet>Default quantities are set at the lower end of typical participation.</Bullet>
+          <Bullet>Each activity shows the source, year and unit used for its proxy value.</Bullet>
+          <Bullet>Proxy values are reviewed at least annually and updated when their sources change.</Bullet>
         </View>
 
         <PageFooter page={page} total={total} />
@@ -387,7 +385,7 @@ function FieldEvidencePage({ page, total }: { page: number; total: number }) {
         </View>
 
         <Text style={s.sectionEyebrow}>FROM PILOT TRIALS</Text>
-        <Text style={s.sectionH2}>Tested with real people. Here's what they said.</Text>
+        <Text style={s.sectionH2}>Feedback from pilot participants</Text>
         <Text style={s.bodyText}>
           My Impact has been tested with users at Loughborough College, Leeds Youth Justice and
           Probation, and New Wortley Community Hub during April 2026. Quotes below are reproduced
@@ -424,9 +422,9 @@ function AdvisoryPage({ page, total }: { page: number; total: number }) {
         </View>
 
         <Text style={s.sectionEyebrow}>OVERSIGHT</Text>
-        <Text style={s.sectionH2}>Guided by people who know the sector.</Text>
+        <Text style={s.sectionH2}>Advisory group experience</Text>
         <Text style={s.bodyText}>
-          My Impact is overseen by an independent advisory group with deep expertise across civil
+          My Impact is overseen by an independent advisory group with experience across civil
           society, philanthropy, education and community development.
         </Text>
 
@@ -463,7 +461,7 @@ function CitationsPage({ page, total, date }: { page: number; total: number; dat
         </View>
 
         <Text style={s.sectionEyebrow}>FULL REFERENCE LIST</Text>
-        <Text style={s.sectionH2}>Every external source we currently rely on.</Text>
+        <Text style={s.sectionH2}>Reference list</Text>
 
         <View style={{ marginTop: 12 }}>
           {CITATIONS.map((c, i) => (

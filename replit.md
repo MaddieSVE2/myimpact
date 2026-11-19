@@ -10,6 +10,8 @@ I prefer iterative development and welcome early feedback. Please use clear and 
 
 **Copy style:** No em dashes (`—`) in any user-facing copy (UI strings, locale catalogues, emails, modals, tooltips). Use commas, full stops, or parentheses instead. Em dashes are fine in code comments and internal docs. Member-facing copy should be plain English: state what is being submitted, when it goes, who sees it, and what value it has.
 
+The methodology page, terms page and downloadable evidence pack should use natural human language, not punchy AI-style sequences of short sentences or redundant statements. Use straightforward headings (for example, "Terms", not "The plain-English terms") without italic text.
+
 **Public-page maintenance:** Keep copy concise and remove generic introductory or filler sentences. When adding, renaming, or removing a public page, review the shared footer links and update them in the same change.
 
 # System Architecture

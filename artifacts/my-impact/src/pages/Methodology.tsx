@@ -94,10 +94,10 @@ const SECTIONS: CollapsibleSection[] = [
   {
     id: "data-sources",
     title: "Where the proxy values come from",
-    summary: "Proxies are sourced from the Social Value Engine, GOV.UK datasets, and peer-reviewed UK research.",
+    summary: "Activity values come from the Social Value Engine, public-sector data and UK research.",
     content: (
       <>
-        <p>My Impact does not invent values. Every proxy is sourced from one of the following:</p>
+        <p>The activity proxy values come from the following sources:</p>
         <ul style={{ marginTop: 14, paddingLeft: 22, display: "flex", flexDirection: "column", gap: 10 }}>
           <li>
             <strong><CitationLink id="sve">The Social Value Engine</CitationLink></strong>: a platform for social value measurement used by councils, universities and charities. Its approach draws on <CitationLink id="green-book">HM Treasury's Green Book</CitationLink> and <CitationLink id="svi">Social Value International principles</CitationLink>. Most activity values come from its proxy list, which names the original source for each: for example <CitationLink id="power-to-change">Power to Change's value of volunteering</CitationLink>, <CitationLink id="dcms-loneliness">DCMS's loneliness research</CitationLink>, <CitationLink id="sport">Sport England's social value research</CitationLink>, <CitationLink id="pbe">Pro Bono Economics' community asset transfer research</CitationLink> and <CitationLink id="volunteer-scotland">Volunteer Scotland's wellbeing research</CitationLink>.
@@ -121,7 +121,7 @@ const SECTIONS: CollapsibleSection[] = [
     content: (
       <>
         <p>The UN Sustainable Development Goals (SDGs) are the 17 global goals adopted by world leaders to end poverty, protect the planet, and ensure prosperity for all by 2030. Funders, employers, and government bodies increasingly report against them.</p>
-        <p style={{ marginTop: 12 }}>To keep mapping honest, we apply two rules:</p>
+        <p style={{ marginTop: 12 }}>We use two rules to assign activities to these goals:</p>
         <ul style={{ marginTop: 14, paddingLeft: 22, display: "flex", flexDirection: "column", gap: 10 }}>
           <li>
             <strong>Single primary SDG per activity</strong>: every activity is tagged with the one Goal it contributes to most directly. We do not double-count an activity across multiple Goals, even when it is plausibly relevant to several.
@@ -130,17 +130,17 @@ const SECTIONS: CollapsibleSection[] = [
             <strong>Proxy and Goal must align</strong>: the proxy value must measure an outcome the SDG is concerned with. Conservation volunteering, for example, is valued with <CitationLink id="power-to-change">Power to Change's hourly value of volunteering</CitationLink>, a wage-replacement value, and is tagged Life on Land, the Goal the work serves.
           </li>
         </ul>
-        <p style={{ marginTop: 14 }}>This is deliberately conservative. Many activities have spillover benefits to other SDGs (a community garden creates both Life on Land and Good Health and Well-Being value), but counting only the primary Goal keeps headline figures defensible to funders and auditors.</p>
+        <p style={{ marginTop: 14 }}>An activity may support several goals. A community garden, for example, can benefit both biodiversity and wellbeing, but we assign it to its primary goal so the same contribution is not counted more than once across goals.</p>
       </>
     ),
   },
   {
     id: "verification",
     title: "How verification works",
-    summary: "Self-reported by default; org-verified hours coming soon for stricter funder reporting.",
+    summary: "A social value estimate and a contribution's verification status tell you different things.",
     content: (
       <>
-        <p>Today, every figure on My Impact is <strong>self-reported</strong>. We do not yet require third-party sign-off on individual contributions. We are honest about that on every results page.</p>
+        <p>Contributions are <strong>self-reported</strong>, which means the person recording an activity supplies the information. A calculated social value figure does not, by itself, mean that a third party has checked the contribution.</p>
         <p style={{ marginTop: 12 }}>Three measures are already in place to keep numbers credible:</p>
         <ul style={{ marginTop: 14, paddingLeft: 22, display: "flex", flexDirection: "column", gap: 10 }}>
           <li>
@@ -154,7 +154,7 @@ const SECTIONS: CollapsibleSection[] = [
           </li>
         </ul>
         <p style={{ marginTop: 14 }}>
-          <strong>Coming next:</strong> organisations will be able to verify the hours their members log against shared activities. When that ships, every record will carry a verification status (self-reported or org-verified), and funder reports will be able to show only verified contributions. Find this work in the project roadmap on the About page.
+          When using a record in a report, check its verification status and any supporting evidence separately from its estimated value. Submitting a record to an organisation does not, by itself, mean the organisation has approved or verified it.
         </p>
       </>
     ),
@@ -162,10 +162,10 @@ const SECTIONS: CollapsibleSection[] = [
   {
     id: "uncertainty",
     title: "How we handle uncertainty",
-    summary: "We round, we cap, we publish the proxy year, and we always show the breakdown.",
+    summary: "The calculation shows its sources, assumptions and breakdown so you can assess the estimate.",
     content: (
       <>
-        <p>Social value figures are estimates, not invoices. We have built in several practices to make sure the headline number is defensible:</p>
+        <p>Social value figures estimate the benefit of an activity rather than a payment owed or a guaranteed outcome. The following practices help explain how to interpret them:</p>
         <ul style={{ marginTop: 14, paddingLeft: 22, display: "flex", flexDirection: "column", gap: 10 }}>
           <li>
             <strong>Rounding</strong>: totals are rounded to whole pounds in the UI; underlying calculations carry two decimal places to avoid rounding drift.
@@ -180,7 +180,7 @@ const SECTIONS: CollapsibleSection[] = [
             <strong>Refresh cadence</strong>: proxies are reviewed at least annually and refreshed when the underlying source publishes a new edition.
           </li>
         </ul>
-        <p style={{ marginTop: 14 }}>For activities that may be claimed in more than one place (caring, employability, community involvement), the friendly-question copy explicitly warns against double counting hours already logged elsewhere.</p>
+        <p style={{ marginTop: 14 }}>For activities that may overlap, such as caring, employability and community involvement, the activity guidance asks people not to include hours they have already recorded elsewhere.</p>
       </>
     ),
   },
@@ -279,12 +279,11 @@ export default function Methodology() {
               lineHeight: 1.05, marginBottom: 20, letterSpacing: -2,
             }}
           >
-            Where every number{" "}
-            <span style={{ color: C.orange, fontStyle: "italic" }}>actually comes from.</span>
+            Methodology
           </h1>
 
           <p style={{ fontSize: "clamp(16px, 2vw, 19px)", color: "rgba(255,255,255,0.75)", lineHeight: 1.7, maxWidth: 640 }}>
-            My Impact uses the Social Return on Investment (SROI) framework, accredited Social Value Engine proxies, and the UN Sustainable Development Goals to convert everyday acts of contribution into a defensible monetary figure. This page explains how, in plain English at the top, with the technical detail beneath.
+            My Impact estimates the social value of the activities you record using the Social Return on Investment (SROI) framework and proxy values from the Social Value Engine. This page explains the calculations, their sources and limitations, and how activities are linked to the UN Sustainable Development Goals.
           </p>
 
           <div style={{ marginTop: 28, display: "flex", flexWrap: "wrap" as const, gap: 12 }}>
@@ -334,23 +333,23 @@ export default function Methodology() {
         <FadeIn>
           <div style={{ maxWidth: SECTION_MAX_WIDTH, margin: "0 auto" }}>
             <p style={{ fontSize: 12, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", color: C.orange, marginBottom: 16 }}>
-              In plain English
+              Overview
             </p>
             <h2 style={{ fontSize: "clamp(24px, 3.5vw, 36px)", fontWeight: 700, color: C.dark, lineHeight: 1.25, marginBottom: 20, letterSpacing: -0.5, fontFamily: "'Outfit', sans-serif" }}>
-              The four-line version, before the detail.
+              How the calculation works
             </h2>
             <ol style={{ fontSize: 17, color: "var(--brand-muted-text)", lineHeight: 1.75, paddingLeft: 22, display: "flex", flexDirection: "column", gap: 12 }}>
               <li>
-                <strong>We use published proxy research and the Social Value Engine.</strong> Activity values are estimates sourced from external research; the separate £15/hour personal-growth assumption is illustrative, not a published NCVO rate.
+                Activity values are estimates based on published research and the Social Value Engine. The separate £15/hour personal-growth assumption is illustrative rather than a published NCVO rate.
               </li>
               <li>
-                <strong>Each activity is tagged to one UN SDG.</strong> One activity, one Goal, no double counting across Goals.
+                Each activity is assigned to the UN Sustainable Development Goal it supports most directly, so it is not counted again under other goals.
               </li>
               <li>
-                <strong>We add four pillars.</strong> Activity impact, time at the National Living Wage, donations, and a personal-growth premium. We always show the breakdown so funders can see what's claimed.
+                The total combines activity impact, time valued at the National Living Wage, donations and an illustrative personal-growth allowance. The breakdown shows how much each part contributes.
               </li>
               <li>
-                <strong>Today, contributions are self-reported.</strong> Org-side hours verification is on the roadmap and will give every record a verified status.
+                People supply the information about their contributions. The resulting estimate should be read alongside the record's verification status and any supporting evidence.
               </li>
             </ol>
           </div>
@@ -362,10 +361,10 @@ export default function Methodology() {
         <FadeIn>
           <div style={{ maxWidth: SECTION_MAX_WIDTH, margin: "0 auto" }}>
             <p style={{ fontSize: 12, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", color: C.orange, marginBottom: 16 }}>
-              The technical detail
+              Calculation details
             </p>
             <h2 style={{ fontSize: "clamp(24px, 3.5vw, 36px)", fontWeight: 700, color: C.dark, lineHeight: 1.25, marginBottom: 28, letterSpacing: -0.5, fontFamily: "'Outfit', sans-serif" }}>
-              For funders, partners, and journalists.
+              Sources, assumptions and limitations
             </h2>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -463,10 +462,10 @@ export default function Methodology() {
                 Evidence pack
               </p>
               <h2 style={{ fontSize: "clamp(24px, 3.5vw, 38px)", fontWeight: 700, color: "white", lineHeight: 1.2, marginBottom: 16, letterSpacing: -0.5, fontFamily: "'Outfit', sans-serif" }}>
-                One PDF with every reference your team needs.
+                Download the methodology and evidence
               </h2>
               <p style={{ fontSize: 16, color: "rgba(255,255,255,0.7)", lineHeight: 1.75, marginBottom: 24 }}>
-                The evidence pack bundles the methodology summary, the four formulas, field-evidence quotes from our pilot trials, advisory group bios, and the full citations list, formatted for funder, partner, and journalist reading.
+                The evidence pack contains a methodology summary, the four calculation formulas, feedback from pilot participants, information about the advisory group and a list of sources. You can download it to read or share with colleagues, funders and partners.
               </p>
               <button
                 onClick={handleDownload}
@@ -495,9 +494,9 @@ export default function Methodology() {
                 Pack contents
               </p>
               {[
-                "Plain-English methodology summary",
+                "Methodology summary",
                 "Four-pillar formulas with worked examples",
-                "Field-evidence quotes from pilot users",
+                "Feedback from pilot participants",
                 "Advisory group, chaired by David Emerson CBE",
                 "Full citations list with sources and years",
               ].map((item) => (
@@ -519,7 +518,7 @@ export default function Methodology() {
               Citations
             </p>
             <h2 style={{ fontSize: "clamp(24px, 3.5vw, 36px)", fontWeight: 700, color: C.dark, lineHeight: 1.25, marginBottom: 28, letterSpacing: -0.5, fontFamily: "'Outfit', sans-serif" }}>
-              Sources and verification notes.
+              Sources and verification notes
             </h2>
             <ol style={{ paddingLeft: 22, display: "flex", flexDirection: "column", gap: 12, fontSize: 14, color: "var(--brand-muted-text)", lineHeight: 1.7 }}>
               {CITATIONS.map((c) => (

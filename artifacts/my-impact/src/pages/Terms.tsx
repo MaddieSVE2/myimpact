@@ -61,7 +61,7 @@ const SECTIONS: Section[] = [
           (the "Service"). By creating an account or using the Service, you agree to these terms.
         </p>
         <p style={{ marginTop: 12 }}>
-          We've tried to keep them short and in plain English. If anything is unclear, write to{" "}
+          If you have questions about these terms, contact{" "}
           <a href="mailto:hello@myimpact.uk" style={{ color: C.orange, fontWeight: 600, textDecoration: "none" }}>hello@myimpact.uk</a>.
         </p>
       </>
@@ -73,9 +73,9 @@ const SECTIONS: Section[] = [
     content: (
       <>
         <p>
-          You must be 16 or over to create a My Impact account. You're responsible for keeping
-          your sign-in email secure, we use one-time magic links rather than passwords, so anyone
-          with access to your inbox can sign in.
+          You must be 16 or over to create a My Impact account. Because we use one-time email
+          links rather than passwords, anyone with access to your inbox can sign in to your
+          account, so you are responsible for keeping your email secure.
         </p>
         <p style={{ marginTop: 12 }}>
           You can stop using the Service at any time. From{" "}
@@ -92,15 +92,14 @@ const SECTIONS: Section[] = [
       <>
         <p>
           The impact records, journal entries, photos and receipts you save on My Impact stay
-          yours. We host them so the Service can show them back to you and calculate your social
-          value. We don't sell your content and we don't share it with anyone you haven't chosen
-          to share it with (e.g. an organisation you've joined or a public profile slug you
-          choose to publish).
+          yours. We store this content so you can view your records and calculate your social
+          value. We do not sell it or share it with others unless you choose to do so, for
+          example with an organisation you have joined or through a public profile you publish.
         </p>
         <p style={{ marginTop: 12 }}>
           You give us a limited licence to store, display and back up that content for as long
-          as your account exists, purely so the Service works. Delete content (or your whole
-          account) and the licence ends with it.
+          as your account exists, solely to operate the Service. This licence ends when you
+          delete the content or your account.
         </p>
       </>
     ),
@@ -133,8 +132,8 @@ const SECTIONS: Section[] = [
           The optional Sidekick AI assistant uses a third-party language model to suggest ideas
           and summarise your impact. When you send a Sidekick message, the relevant prompt and
           (where you've enabled it) recent context from your account are sent to the model
-          provider so they can generate a reply. Replies are best-effort guidance, not professional
-          advice, please use your own judgement.
+          provider so they can generate a reply. These replies provide general guidance rather
+          than professional advice, and you should use your own judgement when acting on them.
         </p>
         <p style={{ marginTop: 12 }}>
           You can turn voice replies on or off, and decline to use Sidekick entirely, from{" "}
@@ -149,9 +148,8 @@ const SECTIONS: Section[] = [
     content: (
       <>
         <p>
-          My Impact is under active development. Features may change, be added, or be removed
-          over time. We'll keep the core promise, that your data stays yours and you can take
-          it with you, even as the Service evolves.
+          As we develop My Impact, we may add, change or remove features. Your data will remain
+          yours, and you will still be able to download it as the Service changes.
         </p>
         <p style={{ marginTop: 12 }}>
           If we make changes that significantly affect your rights, we'll let you know by email
@@ -225,7 +223,7 @@ const SECTIONS: Section[] = [
     content: (
       <>
         <p>
-          Questions, feedback, or notices about these terms: <a href="mailto:hello@myimpact.uk" style={{ color: C.orange, fontWeight: 600, textDecoration: "none" }}>hello@myimpact.uk</a>.
+          For questions, feedback or notices about these terms, contact <a href="mailto:hello@myimpact.uk" style={{ color: C.orange, fontWeight: 600, textDecoration: "none" }}>hello@myimpact.uk</a>.
         </p>
       </>
     ),
@@ -258,8 +256,7 @@ export default function Terms() {
             fontSize: "clamp(38px, 6vw, 62px)", fontWeight: 900, color: "white",
             lineHeight: 1.05, marginBottom: 20, letterSpacing: -2,
           }}>
-            The plain-English{" "}
-            <span style={{ color: C.orange, fontStyle: "italic" }}>terms.</span>
+            Terms
           </h1>
           <p style={{ fontSize: "clamp(16px, 2vw, 19px)", color: "rgba(255,255,255,0.7)", lineHeight: 1.7, maxWidth: 600 }}>
             What you can expect from us, and what we ask from you, when you use My Impact.
