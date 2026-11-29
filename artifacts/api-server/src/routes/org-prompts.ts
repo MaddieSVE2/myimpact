@@ -7,12 +7,12 @@ import {
   orgSurveyOptOutsTable,
   challengesTable,
   challengeParticipantsTable,
-  impactRecordsTable,
 } from "@workspace/db";
 import { and, eq, isNull, desc, inArray, gte, lte } from "drizzle-orm";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
 import { resolveScaleLabels, surveyGroups, surveyIsFor } from "./org-surveys.js";
 import { activeGroupIdsFor } from "../lib/orgGroups.js";
+import { challengeProgress } from "../lib/challengeProgress.js";
 
 const router: IRouter = Router();
 
@@ -25,16 +25,6 @@ function currentWindowKey(schedule: Schedule, now: Date = new Date()): string {
   }
   const quarter = Math.floor(now.getMonth() / 3) + 1;
   return `${now.getFullYear()}-Q${quarter}`;
-}
-
-interface ParsedResult { totalValue: number; totalHours: number; }
-function parseResult(raw: unknown): ParsedResult {
-  if (raw === null || typeof raw !== "object") return { totalValue: 0, totalHours: 0 };
-  const r = raw as Record<string, unknown>;
-  return {
-    totalValue: typeof r.totalValue === "number" ? r.totalValue : 0,
-    totalHours: typeof r.totalHours === "number" ? r.totalHours : 0,
-  };
 }
 
 // Returns surveys + active org-wide challenges this member is part of, with
@@ -150,32 +140,11 @@ router.get("/prompts", authenticate, async (req: AuthenticatedRequest, res) => {
         (partsByCh[p.challengeId] ??= []).push(p.userId);
       }
 
+      const progressByChallenge = await challengeProgress(orgActive, userId);
       const summaries = await Promise.all(
         orgActive.map(async (c) => {
           const participantIds = partsByCh[c.id] ?? [];
-          const records = participantIds.length === 0
-            ? []
-            : await db
-                .select()
-                .from(impactRecordsTable)
-                .where(
-                  and(
-                    inArray(impactRecordsTable.userId, participantIds),
-                    gte(impactRecordsTable.entryDate, c.startDate),
-                    lte(impactRecordsTable.entryDate, c.endDate),
-                    lte(impactRecordsTable.createdAt, c.endDate),
-                    eq(impactRecordsTable.submittedToOrgId, orgId),
-                  ),
-                );
-
-          let total = 0;
-          let mine = 0;
-          for (const r of records) {
-            const p = parseResult(r.resultJson);
-            const contribution = c.goalType === "hours" ? p.totalHours : p.totalValue;
-            total += contribution;
-            if (r.userId === userId) mine += contribution;
-          }
+          const { total = 0, mine = 0 } = progressByChallenge.get(c.id) ?? {};
 
           const target = Number(c.target);
           const percent = target > 0 ? Math.min(100, Math.round((total / target) * 100)) : 0;

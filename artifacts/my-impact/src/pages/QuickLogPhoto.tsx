@@ -18,6 +18,7 @@ import { NumberInput } from "@/components/ui/number-input";
 import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { BASE } from "@/lib/api";
+import { useImpactHistorySummary } from "@/lib/impact-history-summary";
 import { customActivityHours } from "@/lib/custom-activity-hours";
 
 
@@ -203,15 +204,7 @@ export default function QuickLogPhoto() {
   });
   const templates: RecurringTemplate[] = templatesQuery.data?.templates ?? [];
   const currentYear = new Date().getFullYear();
-  const historyQuery = useGetImpactHistory(
-    { userId: user?.id ?? "", year: currentYear },
-    {
-      query: {
-        enabled: isLoggedIn && !!user?.id,
-        queryKey: getGetImpactHistoryQueryKey({ userId: user?.id ?? "", year: currentYear }),
-      },
-    },
-  );
+  const historyQuery = useImpactHistorySummary(user?.id ?? "", !!isLoggedIn && !!user?.id, { year: currentYear });
 
   const previousHoursForActivity = useMemo(() => {
     if (!analysed) return 0;
@@ -403,7 +396,7 @@ export default function QuickLogPhoto() {
       });
       setSavedDescription(description.trim());
       setStage("done");
-      queryClient.invalidateQueries({ queryKey: getGetImpactHistoryQueryKey({ userId: user?.id ?? "" }) });
+      queryClient.invalidateQueries({ queryKey: getGetImpactHistoryQueryKey() });
       toast({ title: "Logged with photo", description: "Your activity and photo are now in your history." });
     } catch (err) {
       toast({
@@ -451,7 +444,7 @@ export default function QuickLogPhoto() {
         title: "Logged with photo",
         description: `Saved "${template.label}" and attached your photo.`,
       });
-      queryClient.invalidateQueries({ queryKey: getGetImpactHistoryQueryKey({ userId: user?.id ?? "" }) });
+      queryClient.invalidateQueries({ queryKey: getGetImpactHistoryQueryKey() });
       setStage("done");
     } catch (err) {
       toast({

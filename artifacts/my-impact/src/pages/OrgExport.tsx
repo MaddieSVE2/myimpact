@@ -76,7 +76,7 @@ export default function OrgExport() {
   } = useQuery<{ activities: LiveOrgActivity[]; members: Array<{ id: string; name: string; email: string | null }> }>({
     queryKey: ["org-activities-all", orgData?.org?.id, groupId],
     queryFn: async () => {
-      const res = await fetch(withGroup(`${BASE}/api/org/activities`, groupId), { credentials: "include" });
+      const res = await fetch(withGroup(`${BASE}/api/org/activities?view=export`, groupId), { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load activities");
       return res.json();
     },

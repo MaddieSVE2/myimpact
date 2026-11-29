@@ -20,7 +20,6 @@ import { ShareWithOrgPrompt } from "@/components/ShareWithOrgPrompt";
 import {
   useSaveImpact,
   useGetAnnualRecap,
-  useGetImpactHistory,
   useGetProfile,
   getGetAnnualRecapQueryKey,
   getGetImpactHistoryQueryKey,
@@ -58,6 +57,7 @@ import {
 import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
 import { BrandedArtwork } from "@/components/BrandedArtwork";
 import { BASE } from "@/lib/api";
+import { useCursorFeed, LoadMoreRecords } from "@/lib/use-cursor-feed";
 
 // Metric tile, styled to match original My Impact design
 function MetricTile({
@@ -1256,12 +1256,10 @@ export default function Results() {
     typeof window !== "undefined" && window.location.pathname.endsWith("/impact");
   const currentYear = new Date().getFullYear();
   const historyParams = { userId: user?.id ?? "", year: currentYear };
-  const historyQuery = useGetImpactHistory(historyParams, {
-    query: {
-      enabled: isLoggedIn && !!user?.id,
-      queryKey: getGetImpactHistoryQueryKey(historyParams),
-    },
-  });
+  const historyQuery = useCursorFeed<SavedImpact, "records">(
+    ["/api/impact/history", "dashboard", historyParams],
+    `/api/impact/history?year=${currentYear}`, "records", !!isLoggedIn && !!user?.id,
+  );
   const latestRecord = historyQuery.data?.records?.[0] ?? null;
   const viewingSavedDashboard =
     latestRecord != null && (isSavedDashboardRoute || !wizardResult);
@@ -1538,7 +1536,7 @@ export default function Results() {
         predicate: q => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/impact/recap/"),
       });
       queryClient.invalidateQueries({
-        queryKey: getGetImpactHistoryQueryKey({ userId: user?.id ?? "" }),
+        queryKey: getGetImpactHistoryQueryKey(),
       });
       const numericId = typeof savedRecord.id === "number" ? savedRecord.id : parseInt(String(savedRecord.id), 10);
       if (Number.isFinite(numericId)) setSavedRecordId(numericId);
@@ -1680,6 +1678,7 @@ export default function Results() {
           </div>
 
           <div className="space-y-3">
+            <LoadMoreRecords feed={historyQuery} />
             {records.map((record, index) => {
               const activities = record.impactResult.activityBreakdowns ?? [];
               const activityNames = activities.map(activity => activity.activityName).filter(Boolean);

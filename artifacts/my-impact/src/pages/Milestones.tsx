@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { useGetImpactHistory, useGetActivities, getGetImpactHistoryQueryKey, type SelectedActivity } from "@workspace/api-client-react";
+import { useGetActivities, type SelectedActivity } from "@workspace/api-client-react";
+import { useImpactHistorySummary } from "@/lib/impact-history-summary";
 import { computeBadges } from "@/lib/badges";
 import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
 import { formatCurrency } from "@/lib/utils";
@@ -25,10 +26,7 @@ export default function Milestones() {
   const { user } = useAuth();
   const t = useT();
   const gamificationEnabled = user?.gamificationEnabled ?? true;
-  const { data, isLoading, isError } = useGetImpactHistory(
-    { userId: user?.id ?? "" },
-    { query: { enabled: !!user?.id, queryKey: getGetImpactHistoryQueryKey({ userId: user?.id ?? "" }) } }
-  );
+  const { data, isLoading, isError } = useImpactHistorySummary(user?.id ?? "", !!user?.id);
   const { data: activitiesData } = useGetActivities();
   const [isOrgMember, setIsOrgMember] = useState(false);
 

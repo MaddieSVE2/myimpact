@@ -45,6 +45,7 @@ import { GroupPicker } from "@/components/org/GroupPicker";
 import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
 import type { ImpactResult } from "@workspace/api-client-react";
 import { BASE } from "@/lib/api";
+import { useImpactHistorySummary } from "@/lib/impact-history-summary";
 import { customActivityHours } from "@/lib/custom-activity-hours";
 
 const UK_POSTCODE_RE = /^[A-Z]{1,2}[0-9][0-9A-Z]?\s?[0-9][A-Z]{2}$/i;
@@ -311,15 +312,16 @@ export default function QuickLogActivity() {
 
   // Household habits already counted in a one-off entry in the entry's year:
   // they count once a year, so logging one again adds nothing.
+  const historySummary = useImpactHistorySummary(user?.id ?? "", !!isLoggedIn && !!user?.id);
   const householdsCountedThisYear = useMemo(() => {
     const year = entryDate.slice(0, 4);
     const counted = new Set<string>();
-    for (const r of (historyQuery.data?.records ?? []) as unknown as HistRecord[]) {
+    for (const r of (historySummary.data?.records ?? []) as unknown as HistRecord[]) {
       if (!r.kind || !ONE_OFF_KINDS.has(r.kind) || !(r.entryDate ?? "").startsWith(year)) continue;
       for (const a of r.activities ?? []) if (YEARLY_HOUSEHOLD_ACTIVITY_IDS.has(a.activityId)) counted.add(a.activityId);
     }
     return counted;
-  }, [historyQuery.data, entryDate]);
+  }, [historySummary.data, entryDate]);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [activityLocation, setActivityLocation] = useState<ActivityLocationValue | null>(null);
   const quantityTouchedRef = useRef(false);

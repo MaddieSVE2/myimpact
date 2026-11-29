@@ -7,6 +7,7 @@ import { billingWebhookHandler, billingWebhookRawParser } from "./routes/billing
 import { resendWebhookHandler, resendWebhookRawParser } from "./routes/resend-webhook.js";
 import { Sentry, isSentryEnabled } from "./lib/sentry.js";
 import { isTrustedInternalSsrRequest } from "./lib/internalSsrRequest.js";
+import { FeedPageError } from "./lib/feedPage.js";
 
 const app: Express = express();
 
@@ -76,6 +77,7 @@ if (isSentryEnabled()) {
 // errors are reported before we send the 500 response.
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (res.headersSent) return;
+  if (err instanceof FeedPageError) { res.status(400).json({ error: err.message }); return; }
   console.error("[unhandled-error]", err);
   res.status(500).json({ error: "Internal server error" });
 });

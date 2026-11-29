@@ -9,7 +9,8 @@ import {
   orgGroupsTable,
   organisationsTable,
 } from "@workspace/db";
-import { and, eq, isNull, desc, asc, inArray } from "drizzle-orm";
+import { and, eq, isNull, desc, asc, inArray, sql } from "drizzle-orm";
+import { beforeCursor, encodeCursor, readPage } from "../lib/feedPage.js";
 import { randomUUID } from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
 import { getOrgSharingContext, REVOKED_ORG_MESSAGE } from "../lib/orgSharing.js";
@@ -155,6 +156,58 @@ async function requireManager(req: AuthenticatedRequest, res: Response) {
   return m;
 }
 
+// Only numeric buckets leave PostgreSQL. No responder IDs or comments are read.
+async function surveyBuckets(ids: string[]) {
+  if (!ids.length) return [];
+  return db.select({
+    surveyId: orgSurveyResponsesTable.surveyId,
+    windowKey: orgSurveyResponsesTable.windowKey,
+    rating: orgSurveyResponsesTable.rating,
+    count: sql<number>`count(*)`.mapWith(Number),
+  }).from(orgSurveyResponsesTable)
+    .where(inArray(orgSurveyResponsesTable.surveyId, ids))
+    .groupBy(orgSurveyResponsesTable.surveyId, orgSurveyResponsesTable.windowKey, orgSurveyResponsesTable.rating);
+}
+
+export function summarizeSurvey(buckets: Awaited<ReturnType<typeof surveyBuckets>>, schedule: Schedule) {
+  const windows = new Map<string, { sum: number; count: number; ratings: Map<number, number> }>();
+  const ratings = new Map<number, number>();
+  let sum = 0, total = 0;
+  for (const b of buckets) {
+    const w = windows.get(b.windowKey) ?? { sum: 0, count: 0, ratings: new Map() };
+    w.sum += b.rating * b.count; w.count += b.count;
+    w.ratings.set(b.rating, (w.ratings.get(b.rating) ?? 0) + b.count);
+    windows.set(b.windowKey, w);
+    ratings.set(b.rating, (ratings.get(b.rating) ?? 0) + b.count);
+    sum += b.rating * b.count; total += b.count;
+  }
+  const distribution = (r: Map<number, number>) => [1, 2, 3, 4, 5].map(rating => ({ rating, count: r.get(rating) ?? 0 }));
+  return {
+    totals: { responses: total, average: total ? Math.round(sum / total * 100) / 100 : 0 },
+    distribution: distribution(ratings),
+    trend: [...windows].sort(([a], [b]) => a.localeCompare(b)).map(([windowKey, w]) => ({
+      windowKey, label: describeWindow(schedule, windowKey), count: w.count,
+      average: Math.round(w.sum / w.count * 100) / 100, distribution: distribution(w.ratings),
+    })),
+  };
+}
+
+router.get("/surveys/summary", authenticate, async (req: AuthenticatedRequest, res) => {
+  const m = await requireManager(req, res);
+  if (!m) return;
+  const ctx = await getOrgSharingContext(m.orgId);
+  if (!ctx.sections.pulseSummary) { res.status(403).json({ error: "Pulse survey results are disabled for this organisation." }); return; }
+  const surveys = await db.select({ id: orgSurveysTable.id, schedule: orgSurveysTable.schedule,
+    question: orgSurveysTable.question, createdAt: orgSurveysTable.createdAt,
+  }).from(orgSurveysTable).where(and(eq(orgSurveysTable.orgId, m.orgId), isNull(orgSurveysTable.archivedAt)))
+    .orderBy(desc(orgSurveysTable.createdAt));
+  const buckets = await surveyBuckets(surveys.map(s => s.id));
+  res.json({ surveys: surveys.map(s => ({
+    id: s.id, question: s.question, createdAt: s.createdAt.toISOString(),
+    ...summarizeSurvey(buckets.filter(b => b.surveyId === s.id), s.schedule as Schedule),
+  })) });
+});
+
 // ---------------------------------------------------------------------------
 // Manager: list templates
 // ---------------------------------------------------------------------------
@@ -188,25 +241,9 @@ router.get("/surveys", authenticate, async (req: AuthenticatedRequest, res) => {
   const latestAverageMap: Record<string, number | null> = {};
   if (surveys.length > 0) {
     const surveyIds = surveys.map(s => s.id);
-    const allResponses = await db.query.orgSurveyResponsesTable.findMany({
-      where: inArray(orgSurveyResponsesTable.surveyId, surveyIds),
-    });
-    // Group by surveyId → windowKey → ratings
-    const grouped: Record<string, Record<string, number[]>> = {};
-    for (const r of allResponses) {
-      if (!grouped[r.surveyId]) grouped[r.surveyId] = {};
-      if (!grouped[r.surveyId][r.windowKey]) grouped[r.surveyId][r.windowKey] = [];
-      grouped[r.surveyId][r.windowKey].push(r.rating);
-    }
+    const buckets = await surveyBuckets(surveyIds);
     for (const s of surveys) {
-      const windows = grouped[s.id];
-      if (!windows || Object.keys(windows).length === 0) {
-        latestAverageMap[s.id] = null;
-        continue;
-      }
-      const latestKey = Object.keys(windows).sort().at(-1)!;
-      const ratings = windows[latestKey];
-      latestAverageMap[s.id] = Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 100) / 100;
+      latestAverageMap[s.id] = summarizeSurvey(buckets.filter(b => b.surveyId === s.id), s.schedule as Schedule).trend.at(-1)?.average ?? null;
     }
   }
 
@@ -439,64 +476,34 @@ router.get("/surveys/:id/results", authenticate, async (req: AuthenticatedReques
     return;
   }
 
-  const responses = await db.query.orgSurveyResponsesTable.findMany({
-    where: eq(orgSurveyResponsesTable.surveyId, id),
-    orderBy: (t) => [asc(t.createdAt)],
-  });
-
-  // Anonymity guard: never disclose responder identities, even if anonymous=false.
-  // (We could expose userId behind a separate non-anonymous endpoint later.)
-
-  // Distribution 1..5
-  const distribution = [1, 2, 3, 4, 5].map(rating => ({
-    rating,
-    count: responses.filter(r => r.rating === rating).length,
-  }));
-
-  // Average overall
-  const total = responses.length;
-  const sum = responses.reduce((s, r) => s + r.rating, 0);
-  const average = total > 0 ? sum / total : 0;
-
-  // Trend by window: average per windowKey, sorted
-  const trendMap: Record<string, { sum: number; count: number; ratings: number[] }> = {};
-  for (const r of responses) {
-    if (!trendMap[r.windowKey]) trendMap[r.windowKey] = { sum: 0, count: 0, ratings: [] };
-    trendMap[r.windowKey].sum += r.rating;
-    trendMap[r.windowKey].count += 1;
-    trendMap[r.windowKey].ratings.push(r.rating);
-  }
-  const trend = Object.entries(trendMap)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, v]) => ({
-      windowKey: key,
-      label: describeWindow(survey.schedule as Schedule, key),
-      average: Math.round((v.sum / v.count) * 100) / 100,
-      count: v.count,
-      distribution: [1, 2, 3, 4, 5].map(rating => ({
-        rating,
-        count: v.ratings.filter(r => r === rating).length,
-      })),
-    }));
+  const summary = summarizeSurvey(await surveyBuckets([id]), survey.schedule as Schedule);
 
   // Comments. If anonymous, suppress completely beyond the comment text and date.
   // Minimum 5 responses in a given window before showing any comments from it,
   // to make re-identification harder for small groups.
   const COMMENT_PRIVACY_THRESHOLD = 5;
   const eligibleWindows = new Set(
-    Object.entries(trendMap).filter(([, v]) => v.count >= COMMENT_PRIVACY_THRESHOLD).map(([k]) => k),
+    summary.trend.filter(w => w.count >= COMMENT_PRIVACY_THRESHOLD).map(w => w.windowKey),
   );
-  const comments = responses
-    .filter(r => r.comment && r.comment.trim().length > 0)
-    .filter(r => survey.anonymous ? eligibleWindows.has(r.windowKey) : true)
-    .map(r => ({
+  const page = readPage(req.query);
+  const commentRows = await db.select({
+    id: orgSurveyResponsesTable.id, comment: orgSurveyResponsesTable.comment,
+    windowKey: orgSurveyResponsesTable.windowKey, createdAt: orgSurveyResponsesTable.createdAt,
+    pageDate: sql<string>`${orgSurveyResponsesTable.createdAt}::text`,
+  }).from(orgSurveyResponsesTable).where(and(
+    eq(orgSurveyResponsesTable.surveyId, id),
+    sql`length(trim(${orgSurveyResponsesTable.comment})) > 0`,
+    survey.anonymous ? (eligibleWindows.size ? inArray(orgSurveyResponsesTable.windowKey, [...eligibleWindows]) : sql`false`) : undefined,
+    beforeCursor([sql`${orgSurveyResponsesTable.createdAt}`, sql`${orgSurveyResponsesTable.id}`], page.cursor),
+  )).orderBy(desc(orgSurveyResponsesTable.createdAt), desc(orgSurveyResponsesTable.id)).limit(page.limit + 1);
+  const lastComment = commentRows[page.limit - 1];
+  const comments = commentRows.slice(0, page.limit).map(r => ({
       id: r.id,
       comment: r.comment!.slice(0, 500),
       windowKey: r.windowKey,
       windowLabel: describeWindow(survey.schedule as Schedule, r.windowKey),
       createdAt: r.createdAt.toISOString(),
-    }))
-    .reverse(); // newest first
+    }));
 
   res.json({
     survey: {
@@ -510,13 +517,9 @@ router.get("/surveys/:id/results", authenticate, async (req: AuthenticatedReques
       createdAt: survey.createdAt.toISOString(),
       archivedAt: survey.archivedAt ? survey.archivedAt.toISOString() : null,
     },
-    totals: {
-      responses: total,
-      average: Math.round(average * 100) / 100,
-    },
-    distribution,
-    trend,
+    ...summary,
     comments,
+    nextCommentsCursor: commentRows.length > page.limit && lastComment ? encodeCursor([lastComment.pageDate, String(lastComment.id)]) : null,
     commentPrivacyThreshold: COMMENT_PRIVACY_THRESHOLD,
   });
 });

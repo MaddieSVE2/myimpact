@@ -1,14 +1,10 @@
 import { useMemo } from "react";
 import { ClipboardList } from "lucide-react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useT } from "@/i18n";
 import { BASE } from "@/lib/api";
 import { ScoreIndicator } from "@/components/ui/ScoreIndicator";
 
-interface PulseSummarySurvey {
-  id: string;
-  archivedAt: string | null;
-}
 interface PulseSummaryResults {
   totals: { responses: number; average: number };
   trend?: Array<{ windowKey: string; label: string; average: number; count: number }>;
@@ -20,32 +16,17 @@ export function OrgPulseSummaryCard() {
 
 function LiveOrgPulseSummaryCard() {
   const t = useT();
-  const { data: surveysData } = useQuery<{ surveys: PulseSummarySurvey[] }>({
-    queryKey: ["org-surveys"],
+  const { data: surveysData } = useQuery<{ surveys: PulseSummaryResults[] }>({
+    queryKey: ["org-surveys", "summary"],
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/org/surveys`, { credentials: "include" });
+      const res = await fetch(`${BASE}/api/org/surveys/summary`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed");
       return res.json();
     },
   });
-  const activeIds = useMemo(
-    () => (surveysData?.surveys ?? []).filter(s => !s.archivedAt).map(s => s.id),
-    [surveysData?.surveys],
-  );
-  const resultsQueries = useQueries({
-    queries: activeIds.map(id => ({
-      queryKey: ["org-survey-results", id],
-      queryFn: async (): Promise<PulseSummaryResults> => {
-        const res = await fetch(`${BASE}/api/org/surveys/${id}/results`, { credentials: "include" });
-        if (!res.ok) throw new Error("Failed");
-        return res.json();
-      },
-    })),
-  });
-  const totals = resultsQueries.reduce(
-    (acc, q) => {
-      const r = q.data;
-      if (!r) return acc;
+  const results = surveysData?.surveys ?? [];
+  const totals = results.reduce(
+    (acc, r) => {
       acc.responses += r.totals.responses;
       acc.weighted += r.totals.average * r.totals.responses;
       return acc;
@@ -53,13 +34,13 @@ function LiveOrgPulseSummaryCard() {
     { responses: 0, weighted: 0 },
   );
   const avg = totals.responses > 0 ? totals.weighted / totals.responses : 0;
-  const hasAny = activeIds.length > 0;
+  const hasAny = results.length > 0;
 
   // Aggregate trend across active surveys by windowKey
   const trendPoints = useMemo(() => {
     const buckets = new Map<string, { label: string; weighted: number; count: number }>();
-    for (const q of resultsQueries) {
-      const trend = q.data?.trend;
+    for (const r of results) {
+      const trend = r.trend;
       if (!trend) continue;
       for (const w of trend) {
         const b = buckets.get(w.windowKey) ?? { label: w.label, weighted: 0, count: 0 };
@@ -72,7 +53,7 @@ function LiveOrgPulseSummaryCard() {
     return Array.from(buckets.entries())
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([key, v]) => ({ key, label: v.label, value: v.count > 0 ? v.weighted / v.count : 0 }));
-  }, [resultsQueries]);
+  }, [surveysData]);
 
   // Donut ring (average / 5)
   const ringSize = 84;
@@ -140,7 +121,7 @@ function LiveOrgPulseSummaryCard() {
           <div className="grid grid-cols-2 gap-2 min-w-[180px]">
             <div className="rounded-lg bg-muted/30 px-3 py-2.5">
               <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">{t("orgDashboard.pulseSummaryActive")}</p>
-              <p className="text-lg font-display font-bold text-foreground mt-0.5" data-testid="pulse-summary-active">{activeIds.length}</p>
+              <p className="text-lg font-display font-bold text-foreground mt-0.5" data-testid="pulse-summary-active">{results.length}</p>
             </div>
             <div className="rounded-lg bg-muted/30 px-3 py-2.5">
               <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">{t("orgDashboard.pulseSummaryResponses")}</p>

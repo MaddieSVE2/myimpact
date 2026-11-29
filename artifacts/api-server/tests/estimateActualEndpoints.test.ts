@@ -93,7 +93,18 @@ vi.mock("drizzle-orm", () => {
   sql.join = (...args: unknown[]): SqlMarker => ({ __sql: true, chunks: args });
   const sum = (target: unknown) => ({ __agg: "sum", target });
   const max = (target: unknown) => ({ __agg: "max", target });
-  return { eq, gte, lte, lt, and, or, inArray, isNotNull, isNull, ilike, desc, asc, sql, sum, max };
+  return { eq, gte, lte, lt, and, or, inArray, isNotNull, isNull, ilike, desc, asc, sql, sum, max,
+    getTableColumns: (table: unknown) => table };
+});
+
+const historyState = vi.hoisted(() => ({ links: [] as Record<string, unknown>[] }));
+vi.mock("../src/lib/historyFeed.js", async () => {
+  const { historyFeedAdapter } = await import("./historyFeedAdapter.js");
+  return { historyFeed: (conditions: any[]) => {
+    const feed = historyFeedAdapter(state.impactRecords, conditions);
+    historyState.links = feed.rows;
+    return feed;
+  } };
 });
 
 function tableTag(name: string, columns: string[]) {
@@ -134,6 +145,7 @@ vi.mock("@workspace/db", () => {
 
   function tableStore(name: string): Record<string, unknown>[] {
     switch (name) {
+      case "history_links": return historyState.links;
       case "impact_records": return state.impactRecords;
       case "recurring_templates": return state.recurringTemplates;
       case "record_verifications": return state.recordVerifications;
@@ -163,6 +175,8 @@ vi.mock("@workspace/db", () => {
     cols: Record<string, unknown> | undefined,
   ): Record<string, unknown>[] {
     if (!cols) return rows;
+    if (cols.record) return rows.map(r => ({ record: r,
+      entryKey: (r.entryDate as Date).toISOString(), createdKey: (r.createdAt as Date).toISOString() }));
     const isAgg = (v: unknown): v is { __agg: string; target: unknown } =>
       !!v && typeof v === "object" && "__agg" in (v as object);
     // Resolve the column an aggregate targets (either a Col or a sql`` wrapper
@@ -321,6 +335,7 @@ vi.mock("@workspace/db", () => {
   }
 
   const db = {
+    with: (..._ctes: unknown[]) => ({ select: (cols?: Record<string, unknown>) => makeBuilder(cols) }),
     select: (cols?: Record<string, unknown>) => makeBuilder(cols),
     insert: (table: { __tableName: string }) => insertBuilder(table),
     update: (table: { __tableName: string }) => updateBuilder(table),

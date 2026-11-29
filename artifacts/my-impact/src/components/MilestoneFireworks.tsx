@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { getGetImpactHistoryQueryKey, useGetActivities, useGetImpactHistory, type SelectedActivity } from "@workspace/api-client-react";
+import { useGetActivities, type SelectedActivity } from "@workspace/api-client-react";
+import { useImpactHistorySummary } from "@/lib/impact-history-summary";
 import { PartyPopper, X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { computeBadges, type Badge } from "@/lib/badges";
@@ -38,10 +39,7 @@ export function MilestoneUnlockNotice() {
   const previousEarnedRef = useRef<Set<string> | null>(null);
   const baselineUserIdRef = useRef<string | null>(null);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { data } = useGetImpactHistory(
-    { userId: user?.id ?? "" },
-    { query: { enabled: !!user?.id, queryKey: getGetImpactHistoryQueryKey({ userId: user?.id ?? "" }) } },
-  );
+  const { data } = useImpactHistorySummary(user?.id ?? "", !!user?.id);
   const { data: activitiesData } = useGetActivities();
 
   const earnedBadges = useMemo(() => {

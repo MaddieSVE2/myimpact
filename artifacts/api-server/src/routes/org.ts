@@ -1,6 +1,10 @@
 import { Router, type IRouter } from "express";
 import { db, organisationsTable, orgMembersTable, orgDeactivatedMembersTable, impactRecordsTable, orgRegistrationsTable, orgShareLinksTable, recordVerificationsTable, orgAuditLogTable, usersTable, orgApiKeysTable, userProfilesTable, attachmentsTable, orgInvitesTable } from "@workspace/db";
 import { eq, and, inArray, gte, lte, lt, asc, desc, isNull, sql, count } from "drizzle-orm";
+import { beforeCursor, encodeCursor, readPage, FeedPageError } from "../lib/feedPage.js";
+import { canonicalActivityDate, validDay } from "../lib/activityDate.js";
+import { summarizeOrgActivities } from "../lib/orgActivitySummary.js";
+import { eligibleRecordsCondition, pendingRecordsCondition } from "../lib/pendingRecords.js";
 import { randomUUID, randomBytes } from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
 import { requireOrgManager } from "../lib/orgManager.js";
@@ -2331,40 +2335,13 @@ router.post("/my/invites/:id/revoke", authenticate, async (req: AuthenticatedReq
 
 // ─── Verification helpers ──────────────────────────────────────────────────
 
-interface EligibleRecord {
-  record: typeof impactRecordsTable.$inferSelect;
-  member: typeof orgMembersTable.$inferSelect;
-}
-
-// Returns records logged by users in the org since they joined, and by
-// deactivated members up to when they were deactivated, since those still count.
-async function getEligibleRecordsForOrg(orgId: string): Promise<EligibleRecord[]> {
-  const currentMembers = await db.query.orgMembersTable.findMany({
-    where: eq(orgMembersTable.orgId, orgId),
-  });
-  const former = await db.query.orgDeactivatedMembersTable.findMany({
-    where: and(eq(orgDeactivatedMembersTable.orgId, orgId), isNull(orgDeactivatedMembersTable.hoursWithdrawnAt)),
-  });
-  const members = [...currentMembers, ...former.map(f => ({ orgId, userId: f.userId, role: f.role, status: "deactivated", joinedAt: f.joinedAt }))];
-  if (members.length === 0) return [];
-  const deactivatedAt = new Map(former.map(f => [f.userId, f.deactivatedAt]));
-  const memberIds = members.map(m => m.userId);
-  const memberMap = new Map(members.map(m => [m.userId, m]));
-  const records = await db
-    .select()
-    .from(impactRecordsTable)
-    .where(and(
-      inArray(impactRecordsTable.userId, memberIds),
-      onlyThisOrgsSubmissionsCondition(orgId),
-      notOrgTwinCondition(orgId),
-    ));
-  return records
-    .filter(r => {
-      const m = memberMap.get(r.userId);
-      const until = deactivatedAt.get(r.userId);
-      return m && new Date(r.createdAt) >= new Date(m.joinedAt) && (!until || new Date(r.createdAt) <= until);
-    })
-    .map(r => ({ record: r, member: memberMap.get(r.userId)! }));
+// Same current/former membership windows as the queue, evaluated before rows
+// leave PostgreSQL. A verification in ANY state removes a row from pending.
+async function getEligibleRecordsForOrg(orgId: string, recordIds: number[]) {
+  // Used only by the deliberate bulk-approval action, not by polling/listing.
+  const records = await db.select({ id: impactRecordsTable.id }).from(impactRecordsTable)
+    .where(and(eligibleRecordsCondition(orgId), inArray(impactRecordsTable.id, recordIds)));
+  return records.map(record => ({ record }));
 }
 
 async function isRecordEligibleForOrg(recordId: number, orgId: string): Promise<boolean> {
@@ -2412,17 +2389,15 @@ router.get("/verifications/pending", authenticate, async (req: AuthenticatedRequ
     if (!membership) return;
     const orgId = membership.orgId;
 
-    const eligible = await getEligibleRecordsForOrg(orgId);
-    if (eligible.length === 0) { res.json({ pending: [] }); return; }
-
-    const recordIds = eligible.map(e => e.record.id);
-    const verifications = await db
-      .select()
-      .from(recordVerificationsTable)
-      .where(and(eq(recordVerificationsTable.orgId, orgId), inArray(recordVerificationsTable.recordId, recordIds)));
-    const verifiedRecordIds = new Set(verifications.map(v => v.recordId));
-
-    const pending = eligible.filter(e => !verifiedRecordIds.has(e.record.id));
+    const page = readPage(req.query);
+    const fetched = await db.select({
+      record: impactRecordsTable, pageDate: sql<string>`${impactRecordsTable.createdAt}::text`,
+    }).from(impactRecordsTable).where(and(pendingRecordsCondition(orgId),
+      beforeCursor([sql`${impactRecordsTable.createdAt}`, sql`${impactRecordsTable.id}`], page.cursor)))
+      .orderBy(desc(impactRecordsTable.createdAt), desc(impactRecordsTable.id)).limit(page.limit + 1);
+    const pending = fetched.slice(0, page.limit);
+    const last = pending.at(-1);
+    const nextCursor = fetched.length > page.limit && last ? encodeCursor([last.pageDate, String(last.record.id)]) : null;
 
     const userIds = Array.from(new Set(pending.map(e => e.record.userId)));
     const users = userIds.length > 0
@@ -2535,10 +2510,10 @@ router.get("/verifications/pending", authenticate, async (req: AuthenticatedRequ
         };
       });
 
-    res.json({ pending: items });
+    res.json({ pending: items, nextCursor });
   } catch (err) {
     console.error("List pending verifications error:", err);
-    res.status(500).json({ error: "Failed to load pending verifications" });
+    res.status(err instanceof FeedPageError ? 400 : 500).json({ error: err instanceof FeedPageError ? err.message : "Failed to load pending verifications" });
   }
 });
 
@@ -2551,17 +2526,8 @@ router.get("/verifications/pending-count", authenticate, async (req: Authenticat
     if (!membership) return;
     const orgId = membership.orgId;
 
-    const eligible = await getEligibleRecordsForOrg(orgId);
-    if (eligible.length === 0) { res.json({ count: 0 }); return; }
-
-    const recordIds = eligible.map(e => e.record.id);
-    const verifications = await db
-      .select({ recordId: recordVerificationsTable.recordId })
-      .from(recordVerificationsTable)
-      .where(and(eq(recordVerificationsTable.orgId, orgId), inArray(recordVerificationsTable.recordId, recordIds)));
-    const verifiedRecordIds = new Set(verifications.map(v => v.recordId));
-
-    res.json({ count: eligible.filter(e => !verifiedRecordIds.has(e.record.id)).length });
+    const [row] = await db.select({ count: count() }).from(impactRecordsTable).where(pendingRecordsCondition(orgId));
+    res.json({ count: row?.count ?? 0 });
   } catch (err) {
     console.error("Pending verification count error:", err);
     res.status(500).json({ error: "Failed to load pending count" });
@@ -2635,7 +2601,7 @@ router.post("/verifications/bulk-approve", authenticate, async (req: Authenticat
       return;
     }
 
-    const eligible = await getEligibleRecordsForOrg(orgId);
+    const eligible = await getEligibleRecordsForOrg(orgId, recordIds as number[]);
     const eligibleSet = new Set(eligible.map(e => e.record.id));
     const validIds = (recordIds as number[]).filter(id => eligibleSet.has(id));
 
@@ -4127,6 +4093,13 @@ router.get("/activities", authenticate, async (req: AuthenticatedRequest, res) =
     const toParam   = req.query.to;
     const fromStr = typeof fromParam === "string" && fromParam ? fromParam : null;
     const toStr   = typeof toParam   === "string" && toParam   ? toParam   : null;
+    if ((fromStr && !validDay(fromStr)) || (toStr && !validDay(toStr)) || (fromStr && toStr && fromStr > toStr)) {
+      res.status(400).json({ error: "Invalid activity date range." }); return;
+    }
+    const summaryOnly = req.query.view === "summary";
+    const exportAll = req.query.view === "export";
+    const page = readPage(req.query);
+    const activityDate = canonicalActivityDate();
 
     // Resolve API key IDs that belong to this org (for org-attested records).
     const orgApiKeyRows = await db
@@ -4154,21 +4127,77 @@ router.get("/activities", authenticate, async (req: AuthenticatedRequest, res) =
       ? sharedRecordsCondition(sharingCtx)
       : undefined;
 
-    const records = await db
-      .select()
+    const activityVisibility = and(
+      consentedCond
+        ? sql`((${memberCond}) OR (${attestedCond}) OR (${consentedCond}))`
+        : sql`((${memberCond}) OR (${attestedCond}))`,
+      groupCondition(scope),
+      // Keep ordinary activity windows indexable; only legacy attestations
+      // need the guarded JSON-date expression.
+      (fromStr || toStr) ? sql`(
+        (${impactRecordsTable.source} = 'org-attested'
+          AND ${fromStr ? sql`${activityDate} >= ${fromStr}` : sql`true`}
+          AND ${toStr ? sql`${activityDate} <= ${toStr}` : sql`true`})
+        OR (${impactRecordsTable.source} <> 'org-attested'
+          AND ${fromStr ? gte(impactRecordsTable.entryDate, new Date(`${fromStr}T00:00:00Z`)) : sql`true`}
+          AND ${toStr ? lt(impactRecordsTable.entryDate, new Date(Date.parse(`${toStr}T00:00:00Z`) + 86400000)) : sql`true`})
+      )` : undefined,
+    );
+    const category = typeof req.query.category === "string" ? req.query.category : "";
+    const search = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    const categoryIds = ACTIVITIES.filter(a => a.category === category).map(a => a.id);
+    const searchIds = ACTIVITIES.filter(a => a.name.toLowerCase().includes(search.toLowerCase())).map(a => a.id);
+    const matchingLine = (ids: string[]) => ids.length ? sql`EXISTS (
+      SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${impactRecordsTable.activitiesJson}) = 'array'
+        THEN ${impactRecordsTable.activitiesJson} ELSE '[]'::jsonb END) line
+      WHERE line->>'activityId' IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)})
+    )` : sql`false`;
+    const fetched = await db
+      .select({ record: {
+        id: impactRecordsTable.id, userId: impactRecordsTable.userId,
+        source: impactRecordsTable.source, name: impactRecordsTable.name,
+        activitiesJson: impactRecordsTable.activitiesJson,
+        resultJson: summaryOnly ? sql`jsonb_build_object('category', ${impactRecordsTable.resultJson}->'category',
+          'activityBreakdowns', ${impactRecordsTable.resultJson}->'activityBreakdowns')` : impactRecordsTable.resultJson,
+        totalValue: impactRecordsTable.totalValue, attestedAt: impactRecordsTable.attestedAt,
+        submittedToOrgId: impactRecordsTable.submittedToOrgId,
+        reportStartDate: impactRecordsTable.reportStartDate, reportEndDate: impactRecordsTable.reportEndDate,
+        reportPeriodType: impactRecordsTable.reportPeriodType,
+      }, activityDate, pageDate: sql<string>`${impactRecordsTable.createdAt}::text` })
       .from(impactRecordsTable)
       .where(and(
-        // Bracketed so the group condition applies to every source.
-        consentedCond
-          ? sql`((${memberCond}) OR (${attestedCond}) OR (${consentedCond}))`
-          : sql`((${memberCond}) OR (${attestedCond}))`,
-        groupCondition(scope),
+        activityVisibility,
+        typeof req.query.memberId === "string" ? eq(impactRecordsTable.userId, req.query.memberId) : undefined,
+        req.query.source === "org-attested" ? eq(impactRecordsTable.source, "org-attested")
+          : req.query.source === "member-submitted" ? eq(impactRecordsTable.submittedToOrgId, orgId)
+          : req.query.source === "shared" ? sql`${impactRecordsTable.source} <> 'org-attested' AND ${impactRecordsTable.submittedToOrgId} IS DISTINCT FROM ${orgId}` : undefined,
+        category ? sql`(${matchingLine(categoryIds)}
+          OR (${impactRecordsTable.source} = 'org-attested' AND coalesce(${impactRecordsTable.resultJson}->>'category', 'Community') = ${category})
+          OR (${category} = 'Community' AND EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${impactRecordsTable.activitiesJson}) = 'array'
+              THEN ${impactRecordsTable.activitiesJson} ELSE '[]'::jsonb END) line
+            WHERE line->>'activityId' NOT IN (${sql.join(ACTIVITIES.map(a => sql`${a.id}`), sql`, `)})))
+          OR (${category} = 'Custom' AND ${impactRecordsTable.resultJson}::text LIKE '%custom_%'))` : undefined,
+        search ? sql`(${matchingLine(searchIds)}
+          OR ${impactRecordsTable.activitiesJson}::text ILIKE ${`%${search}%`}
+          OR ${impactRecordsTable.resultJson}::text ILIKE ${`%${search}%`}
+          OR (${impactRecordsTable.source} = 'org-attested' AND ${impactRecordsTable.name} ILIKE ${`%${search}%`})
+          OR (${req.query.anonymise !== "true"} AND EXISTS (SELECT 1 FROM users u
+            WHERE u.id = ${impactRecordsTable.userId}
+            AND coalesce(u.display_name, ${scope.isManager ? sql`u.email` : sql`NULL`}, 'Member') ILIKE ${`%${search}%`})))` : undefined,
+        summaryOnly || exportAll ? undefined : beforeCursor([activityDate, sql`${impactRecordsTable.createdAt}`, sql`${impactRecordsTable.id}`], page.cursor),
       ))
-      .orderBy(desc(impactRecordsTable.createdAt));
+      .orderBy(desc(activityDate), desc(impactRecordsTable.createdAt), desc(impactRecordsTable.id))
+      .limit(summaryOnly || exportAll ? 2147483647 : page.limit + 1);
+    const selected = summaryOnly || exportAll ? fetched : fetched.slice(0, page.limit);
+    const records = selected.map(r => r.record);
+    const dates = new Map(selected.map(r => [r.record.id, r.activityDate]));
+    const last = selected.at(-1);
+    const nextCursor = !summaryOnly && !exportAll && fetched.length > page.limit && last ? encodeCursor([last.activityDate, last.pageDate, String(last.record.id)]) : null;
 
     // Approved verifications for these records, so member-submitted lines can
     // be flagged verified even without an org attestation.
-    const recordIdList = records.map(r => r.id);
+    const recordIdList = summaryOnly ? [] : records.map(r => r.id);
     const approvedVerifications = recordIdList.length > 0
       ? await db
           .select({ recordId: recordVerificationsTable.recordId })
@@ -4184,7 +4213,7 @@ router.get("/activities", authenticate, async (req: AuthenticatedRequest, res) =
     // Evidence photos attached at member-submit time, keyed by record ID.
     const evidenceByRecord = await loadEvidenceForRecords(recordIdList);
 
-    const userIds = Array.from(new Set(records.map(r => r.userId)));
+    const userIds = summaryOnly ? [] : Array.from(new Set(records.map(r => r.userId)));
     const users = userIds.length > 0
       ? await db
           .select({ id: usersTable.id, displayName: usersTable.displayName, email: usersTable.email })
@@ -4248,23 +4277,7 @@ router.get("/activities", authenticate, async (req: AuthenticatedRequest, res) =
       // Determine the canonical date for this record.
       // org-attested: occurredAt lives in resultJson; fall back to attestedAt/createdAt.
       // member-submitted: entryDate is the activity date.
-      let recordDate: string;
-      if (r.source === "org-attested") {
-        const rj = (r.resultJson ?? {}) as Record<string, unknown>;
-        const raw = typeof rj.occurredAt === "string" ? rj.occurredAt : null;
-        recordDate = raw
-          ? raw.slice(0, 10)
-          : (r.attestedAt ?? r.createdAt).toISOString().slice(0, 10);
-      } else {
-        recordDate = r.entryDate
-          ? r.entryDate.toISOString().slice(0, 10)
-          : (r.submittedToOrgAt ?? r.createdAt).toISOString().slice(0, 10);
-      }
-
-      // Apply date-range filter in application code so both sources are handled
-      // uniformly regardless of which DB column holds the activity date.
-      if (fromStr && recordDate < fromStr) continue;
-      if (toStr   && recordDate > toStr)   continue;
+      const recordDate = dates.get(r.id)!;
 
       // Period-level records (report shares) carry the report's period so
       // the UI can show a range instead of a single date.
@@ -4393,17 +4406,27 @@ router.get("/activities", authenticate, async (req: AuthenticatedRequest, res) =
       });
     }
 
-    // Members list (for the filter dropdown in the UI).
-    const memberList = users.map(u => ({
+    // Lightweight dropdown options across the selected window, independent of
+    // the detail page and its selected member. No calculation JSON is fetched.
+    const filterMembers = summaryOnly ? [] : await db.selectDistinct({
+      id: usersTable.id, displayName: usersTable.displayName,
+      email: scope.isManager ? usersTable.email : sql<null>`NULL`,
+    }).from(usersTable).innerJoin(impactRecordsTable, eq(impactRecordsTable.userId, usersTable.id))
+      .where(activityVisibility).orderBy(asc(usersTable.id));
+    const memberList = filterMembers.map(u => ({
       id: u.id,
       name: u.displayName ?? (scope.isManager ? u.email : null) ?? "Member",
       email: scope.isManager ? u.email : null,
     }));
 
-    res.json({ activities: lines, members: memberList });
+    if (summaryOnly) {
+      res.json(summarizeOrgActivities(lines));
+    } else {
+      res.json({ activities: lines, members: memberList, nextCursor });
+    }
   } catch (err) {
     console.error("Org activities error:", err);
-    res.status(500).json({ error: "Failed to load activities" });
+    res.status(err instanceof FeedPageError ? 400 : 500).json({ error: err instanceof FeedPageError ? err.message : "Failed to load activities" });
   }
 });
 

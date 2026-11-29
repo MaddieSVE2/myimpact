@@ -15,9 +15,9 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { ImpactTimeline, type MonthlyDataPoint } from "@/components/ImpactTimeline";
 import { OrgPeriodNavigator } from "@/components/OrgPeriodNavigator";
 import { OrgPulseSummaryCard } from "@/components/OrgPulseSummaryCard";
-import { computeSdgBreakdown, type DemoActivity } from "@/lib/org-demo-mock";
 import { SkillsBreakdownCard } from "@/components/SkillsBreakdownCard";
 import { BASE } from "@/lib/api";
+import type { OrgActivitySummary } from "@/lib/org-activity-summary";
 
 export interface UniversityStats {
   totalRecords: number;
@@ -27,15 +27,6 @@ export interface UniversityStats {
   totalHours: number;
   averageValuePerPerson: number;
   valueByCategory: Array<{ category: string; value: number }>;
-}
-
-interface UniversityActivity {
-  id: string;
-  memberId: string;
-  category: string;
-  activity: string;
-  hours: number;
-  socialValueGBP: number;
 }
 
 interface OrgUniversityDashboardProps {
@@ -92,10 +83,10 @@ export default function OrgUniversityDashboard({
   const showCategories = sections?.categories !== false;
   const showTopActivities = sections?.topActivities !== false;
   const showPulseSummary = sections?.pulseSummary !== false;
-  const { data: activitiesData, isLoading: activitiesLoading } = useQuery<{ activities: UniversityActivity[] }>({
-    queryKey: ["org-activities", periodFrom, periodTo],
+  const { data: activitiesData, isLoading: activitiesLoading } = useQuery<OrgActivitySummary>({
+    queryKey: ["org-activity-summary", periodFrom, periodTo],
     queryFn: async () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ view: "summary" });
       if (periodFrom) params.set("from", periodFrom);
       if (periodTo) params.set("to", periodTo);
       const res = await fetch(`${BASE}/api/org/activities?${params}`, { credentials: "include" });
@@ -104,7 +95,6 @@ export default function OrgUniversityDashboard({
     },
   });
 
-  const activities = activitiesData?.activities ?? NO_ITEMS;
 
   const totalSocialValue = stats?.totalSocialValue ?? 0;
   const totalHours = Math.round(stats?.totalHours ?? 0);
@@ -119,27 +109,12 @@ export default function OrgUniversityDashboard({
   );
 
   // Top activities: aggregate live records by activity name, top 7 by value.
-  const topActivities = useMemo(() => {
-    const grouped = new Map<string, { name: string; participants: Set<string>; hours: number; value: number }>();
-    for (const a of activities) {
-      const g = grouped.get(a.activity) ?? { name: a.activity, participants: new Set<string>(), hours: 0, value: 0 };
-      g.participants.add(a.memberId);
-      g.hours += a.hours;
-      g.value += a.socialValueGBP;
-      grouped.set(a.activity, g);
-    }
-    return Array.from(grouped.values())
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 7);
-  }, [activities]);
+  const topActivities = activitiesData?.topActivities ?? NO_ITEMS;
 
   const maxActivityValue = Math.max(1, ...topActivities.map(a => a.value));
 
   // SDG alignment derived from the category of each live record.
-  const sdgBreakdowns = useMemo(
-    () => computeSdgBreakdown(activities as unknown as DemoActivity[]),
-    [activities],
-  );
+  const sdgBreakdowns = activitiesData?.sdgs ?? NO_ITEMS;
 
 
   return (
@@ -277,7 +252,7 @@ export default function OrgUniversityDashboard({
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-[11px] text-muted-foreground">students</p>
-                    <p className="text-sm font-semibold text-foreground">{a.participants.size.toLocaleString("en-GB")}</p>
+                    <p className="text-sm font-semibold text-foreground">{a.participants.toLocaleString("en-GB")}</p>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-[11px] text-muted-foreground">hours</p>
@@ -297,7 +272,7 @@ export default function OrgUniversityDashboard({
 
         {/* Skills & development */}
         <SkillsBreakdownCard
-          activities={activities}
+          summary={activitiesData?.skills}
           loading={activitiesLoading}
           title="Top skills your students are building"
           description="Skills are inferred from the types of activities students log. The percentage shows the share of actively logging students building each skill, directly relevant to employability and personal statements."

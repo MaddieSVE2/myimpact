@@ -44,7 +44,7 @@ function useHistoryRecord(recordId: number | null) {
     queryKey: ["share-report-record", recordId],
     enabled: recordId != null,
     queryFn: async () => {
-      const res = await fetch(`${BASE}/api/impact/history`, { credentials: "include" });
+      const res = await fetch(`${BASE}/api/impact/history?recordId=${encodeURIComponent(String(recordId))}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load your report.");
       const data = await res.json();
       const records: HistoryRecord[] = data?.records ?? data?.history ?? [];

@@ -35,6 +35,7 @@ vi.mock("@workspace/db", () => {
     b.orderBy = chain;
     b.limit = chain;
     b.groupBy = chain;
+    b.innerJoin = chain;
     b.then = (resolve: (v: unknown[]) => unknown, reject?: (e: unknown) => unknown) =>
       Promise.resolve(rows()).then(resolve, reject);
     b.catch = (reject: (e: unknown) => unknown) => Promise.resolve(rows()).catch(reject);
@@ -72,6 +73,11 @@ vi.mock("@workspace/db", () => {
     impactRecordsTable: tableTag("impact_records"),
   };
 });
+
+vi.mock("../src/lib/orgSharing.js", () => ({
+  getOrgSharingContext: async (orgId: string) => ({ orgId, mode: "explicit_submission" }),
+  sharedRecordsCondition: () => undefined,
+}));
 
 vi.mock("../src/routes/org-surveys.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/routes/org-surveys.js")>()),
@@ -273,10 +279,9 @@ describe("GET /api/org/prompts", () => {
       { challengeId: "ch-1", userId: "user-1" },
       { challengeId: "ch-1", userId: "user-2" },
     ]);
-    // 4) impact records for the participants in window
+    // 4) single grouped progress query for the challenge page
     state.selectQueue.push([
-      { userId: "user-1", resultJson: { totalHours: 10, totalValue: 0 }, createdAt: new Date() },
-      { userId: "user-2", resultJson: { totalHours: 15, totalValue: 0 }, createdAt: new Date() },
+      { id: "ch-1", total: 25, mine: 10 },
     ]);
 
     const app = makeApp();

@@ -222,11 +222,11 @@ export default function OrgDashboard() {
   // Live activities feed powering the skills breakdown (same endpoint the
   // University dashboard uses); only fetched when the section is enabled.
   const { data: skillsActivitiesData, isLoading: skillsActivitiesLoading } = useQuery<{
-    activities: Array<{ id: string; memberId: string; category: string; activity: string; hours: number; socialValueGBP: number }>;
+    skills: import("@/lib/skills").SkillBreakdownPoint[];
   }>({
-    queryKey: ["org-activities", periodFrom, periodTo, groupId],
+    queryKey: ["org-activity-summary", periodFrom, periodTo, groupId],
     queryFn: async () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ view: "summary" });
       if (periodFrom) params.set("from", periodFrom);
       if (periodTo) params.set("to", periodTo);
       if (groupId) params.set("groupId", groupId);
@@ -794,7 +794,7 @@ export default function OrgDashboard() {
       {showSkills && (
         <div className="mb-6">
           <SkillsBreakdownCard
-            activities={skillsActivitiesData?.activities ?? []}
+            summary={skillsActivitiesData?.skills}
             loading={skillsActivitiesLoading}
             title="Top skills your members are building"
             description="Skills are inferred from the types of activities members log. The percentage shows the share of actively logging members building each skill."

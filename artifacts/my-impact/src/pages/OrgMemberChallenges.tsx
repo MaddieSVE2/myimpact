@@ -5,6 +5,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useMyOrg } from "@/lib/org-export";
 import { BASE } from "@/lib/api";
 import { audienceLabel, type AudienceGroup } from "@/lib/org-groups";
+import { useCursorFeed, LoadMoreRecords } from "@/lib/use-cursor-feed";
 
 interface OrgChallenge {
   id: string;
@@ -133,16 +134,8 @@ export default function OrgMemberChallenges() {
   const isMember = !!orgData?.org && orgData.org.role !== "manager";
   const orgName = orgData?.org?.name ?? "your organisation";
 
-  const challengesQuery = useQuery<{ challenges: OrgChallenge[] }>({
-    queryKey: ["org-member-challenges"],
-    queryFn: async () => {
-      const res = await fetch(`${BASE}/api/challenges/org`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load challenges");
-      return res.json();
-    },
-    enabled: !!isLoggedIn && isMember,
-    retry: false,
-  });
+  const challengesQuery = useCursorFeed<OrgChallenge, "challenges">(["org-member-challenges"],
+    "/api/challenges/org", "challenges", !!isLoggedIn && isMember);
 
   const challenges = challengesQuery.data?.challenges ?? [];
   const active = challenges.filter(c => c.isActive && !c.hasEnded);
@@ -209,6 +202,7 @@ export default function OrgMemberChallenges() {
               </div>
             </section>
           )}
+          <LoadMoreRecords feed={challengesQuery} />
           {past.length > 0 && (
             <section>
               <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-3">Past</h2>

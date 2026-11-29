@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
+import { LoadMoreRecords } from "@/lib/use-cursor-feed";
 import {
   Filter, Search, EyeOff, ChevronLeft, ChevronRight, AlertCircle, Users, Info, Download,
 } from "lucide-react";
@@ -261,11 +262,14 @@ function OrgBreakdownPanel({ periodOffset, groupId }: { periodOffset: number; gr
   );
 }
 
-function useRealOrgActivities(enabled: boolean, from: string, to: string, groupId: string | null) {
-  return useQuery<{ activities: RealActivity[]; members: RealMember[] }>({
-    queryKey: ["org-activities", from, to, groupId],
-    queryFn: async () => {
-      const params = new URLSearchParams();
+function useRealOrgActivities(enabled: boolean, from: string, to: string, groupId: string | null, filters: Record<string, string>) {
+  const feed = useInfiniteQuery({
+    queryKey: ["org-activities", from, to, groupId, filters],
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: { activities: RealActivity[]; members: RealMember[]; nextCursor: string | null }) => page.nextCursor ?? undefined,
+    queryFn: async ({ pageParam }): Promise<{ activities: RealActivity[]; members: RealMember[]; nextCursor: string | null }> => {
+      const params = new URLSearchParams(filters);
+      if (pageParam) params.set("cursor", pageParam);
       if (from) params.set("from", from);
       if (to)   params.set("to",   to);
       if (groupId) params.set("groupId", groupId);
@@ -275,6 +279,10 @@ function useRealOrgActivities(enabled: boolean, from: string, to: string, groupI
     },
     enabled,
   });
+  return { ...feed, data: feed.data ? {
+    activities: feed.data.pages.flatMap(p => p.activities),
+    members: [...new Map(feed.data.pages.flatMap(p => p.members).map(m => [m.id, m])).values()],
+  } : undefined };
 }
 
 interface MigratedActivity {
@@ -360,7 +368,13 @@ export default function OrgActivities() {
   const [groupId, setGroupId] = useGroupFilter();
   const reportAccess = useReportAccess(Boolean(orgData?.org) && !isDemoOrg, isManager);
   const realFeedEnabled = Boolean(orgData?.org && reportAccess.canView && !isDemoOrg);
-  const { data: realData, isLoading: realLoading } = useRealOrgActivities(realFeedEnabled, from, to, groupId);
+  const realFeed = useRealOrgActivities(realFeedEnabled, from, to, groupId, {
+    ...(category !== "all" ? { category } : {}),
+    ...(memberId !== "all" ? { memberId } : {}),
+    ...(source !== "all" ? { source } : {}),
+    ...(query ? { q: query } : {}), anonymise: String(anonymise),
+  });
+  const { data: realData, isLoading: realLoading } = realFeed;
   // Imported history belongs to the whole organisation: managers only, unfiltered.
   const { data: migratedData } = useMigratedHistory(realFeedEnabled && isManager && !groupId);
   const migration = migratedData?.migration ?? null;
@@ -431,18 +445,40 @@ export default function OrgActivities() {
   const safePage = Math.min(page, totalPages);
   const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  function downloadCSV() {
+  async function downloadCSV() {
+    let exportRows = filtered;
+    let exportMemberIndex = realMemberIndex;
+    if (!isDemoOrg) {
+      try {
+        const params = new URLSearchParams({ view: "export" });
+        if (from) params.set("from", from);
+        if (to) params.set("to", to);
+        if (groupId) params.set("groupId", groupId);
+        const res = await fetch(`${BASE}/api/org/activities?${params}`, { credentials: "include" });
+        if (!res.ok) throw new Error("Could not export activities");
+        const data: { activities: RealActivity[]; members: RealMember[] } = await res.json();
+        exportMemberIndex = new Map(data.members.map((m, idx) => [m.id, idx + 1]));
+        exportRows = data.activities.filter(a => {
+          if (category !== "all" && a.category !== category) return false;
+          if (memberId !== "all" && a.memberId !== memberId) return false;
+          if (source !== "all" && a.source !== source) return false;
+          return !query || `${a.activity} ${a.description} ${anonymise ? "" : a.memberName}`.toLowerCase().includes(query.toLowerCase());
+        }).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+      } catch {
+        window.alert("Could not download the activities. Please try again.");
+        return;
+      }
+    }
     const headers = ["Date", "Member Name", "Member Email", "Category", "Activity", "Description", "Hours", "Social Value (GBP)", "Verified", "Status", "Source"];
 
-    const rows = filtered.map(a => {
+    const rows = exportRows.map(a => {
       const isReal = !isDemoOrg;
       let memberName: string;
       let memberEmail: string;
 
       if (isReal) {
-        const label = realMemberLabel(a.memberId, anonymise);
-        memberName = label.name;
-        memberEmail = anonymise ? "" : (label.email ?? "");
+        memberName = anonymise ? `Member ${String(exportMemberIndex.get(a.memberId) ?? 0).padStart(3, "0")}` : (a as RealActivity).memberName;
+        memberEmail = anonymise ? "" : (a as RealActivity).memberEmail ?? "";
       } else {
         const demo = getDemoMember(a.memberId);
         if (anonymise) {
@@ -618,6 +654,7 @@ export default function OrgActivities() {
             </div>
           </div>
 
+          {!isDemoOrg && <LoadMoreRecords feed={realFeed} />}
           {filtered.length === 0 ? (
             <p className="text-[13px] text-muted-foreground text-center py-8">No activities match these filters.</p>
           ) : (

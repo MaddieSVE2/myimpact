@@ -144,6 +144,9 @@ export const impactRecordsTable = pgTable("impact_records", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => ({
   userEntryDateIdx: index("impact_records_user_entry_date_idx").on(t.userId, t.entryDate),
+  userFeedIdx: index("impact_records_user_feed_idx").on(t.userId, t.entryDate.desc(), t.createdAt.desc(), t.id.desc()),
+  userCreatedIdx: index("impact_records_user_created_idx").on(t.userId, t.createdAt),
+  orgFeedIdx: index("impact_records_org_feed_idx").on(t.submittedToOrgId, t.entryDate.desc(), t.createdAt.desc(), t.id.desc()),
   submittedToOrgIdx: index("impact_records_submitted_to_org_idx").on(t.submittedToOrgId).where(sql`${t.submittedToOrgId} IS NOT NULL`),
 }));
 

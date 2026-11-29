@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { computeSkillsBreakdown, type SkillActivityLike } from "@/lib/skills";
+import { computeSkillsBreakdown, type SkillActivityLike, type SkillBreakdownPoint } from "@/lib/skills";
 
 // Shared "Skills & development" breakdown card, extracted from the University
 // dashboard so any org with the super-admin `skills` section flag enabled can
@@ -21,7 +21,8 @@ function AnimatedBar({ pct, delay = 0 }: { pct: number; delay?: number }) {
 }
 
 interface SkillsBreakdownCardProps {
-  activities: SkillActivityLike[];
+  activities?: SkillActivityLike[];
+  summary?: SkillBreakdownPoint[];
   loading: boolean;
   title: string;
   description: string;
@@ -31,9 +32,9 @@ interface SkillsBreakdownCardProps {
 }
 
 export function SkillsBreakdownCard({
-  activities, loading, title, description, peopleNoun, className,
+  activities = [], summary, loading, title, description, peopleNoun, className,
 }: SkillsBreakdownCardProps) {
-  const skillsBreakdown = useMemo(() => computeSkillsBreakdown(activities), [activities]);
+  const skillsBreakdown = useMemo(() => summary ?? computeSkillsBreakdown(activities), [summary, activities]);
 
   return (
     <div className={className ?? "bg-white border border-border rounded-xl p-6"} data-testid="section-skills-development">

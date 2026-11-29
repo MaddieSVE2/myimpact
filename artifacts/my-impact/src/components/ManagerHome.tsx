@@ -1,7 +1,6 @@
 import { SECTION_MAX_WIDTH } from "@/lib/layout";
-import { useMemo } from "react";
 import { Link } from "wouter";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Building2, Users, Clock, TrendingUp, Trophy, ClipboardList,
   ArrowRight, BarChart2, FileSpreadsheet, Download,
@@ -124,50 +123,29 @@ export function ManagerHome({ orgId, orgName, firstName }: ManagerHomeProps) {
     retry: false,
   });
 
-  const liveChallengesQuery = useQuery<{ challenges: ChallengeLite[] }>({
+  const liveChallengesQuery = useQuery<{ count: number }>({
     queryKey: ["manager-home-challenges", orgId],
     queryFn: async () => {
-      return apiJson(`/api/challenges/mine`, { errorMessage: "Failed" });
+      return apiJson(`/api/challenges/mine?view=count`, { errorMessage: "Failed" });
     },
     enabled: true,
     retry: false,
   });
 
-  const liveSurveysQuery = useQuery<{ surveys: PulseSurveyLite[] }>({
-    queryKey: ["manager-home-surveys", orgId],
+  const liveSurveysQuery = useQuery<{ surveys: Array<PulseSurveyLite & PulseResultsLite> }>({
+    queryKey: ["org-surveys", "summary", orgId],
     queryFn: async () => {
-      return apiJson(`/api/org/surveys`, { errorMessage: "Failed" });
+      return apiJson(`/api/org/surveys/summary`, { errorMessage: "Failed" });
     },
     retry: false,
-  });
-
-  const recentSurveyIds = useMemo(() => {
-    const list = liveSurveysQuery.data?.surveys ?? [];
-    return list
-      .filter(s => !s.archivedAt)
-      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-      .slice(0, 3)
-      .map(s => s.id);
-  }, [liveSurveysQuery.data?.surveys]);
-
-  const liveSurveyResultsQueries = useQueries({
-    queries: recentSurveyIds.map(id => ({
-      queryKey: ["manager-home-survey-results", orgId, id],
-      queryFn: async (): Promise<PulseResultsLite> => {
-        return apiJson(`/api/org/surveys/${id}/results`, { errorMessage: "Failed" });
-      },
-      retry: false,
-    })),
   });
 
   // ── Build display rows: stats + pulse rows from either demo or live data ──
   const isStatsLoading = !isDemo && liveStatsQuery.isLoading;
   const isStatsError = !isDemo && liveStatsQuery.isError;
   const isChallengesError = !isDemo && liveChallengesQuery.isError;
-  const isPulseLoading = liveSurveysQuery.isLoading
-    || liveSurveyResultsQueries.some(q => q.isLoading && recentSurveyIds.length > 0);
-  const isPulseError = liveSurveysQuery.isError
-    || liveSurveyResultsQueries.some(q => q.isError);
+  const isPulseLoading = liveSurveysQuery.isLoading;
+  const isPulseError = liveSurveysQuery.isError;
 
   let membersValue = "—";
   let membersSub: string | undefined;
@@ -197,10 +175,7 @@ export function ManagerHome({ orgId, orgName, firstName }: ManagerHomeProps) {
     valueValue = formatGBP(agg.totalSocialValue);
     valueSub = `${formatGBP(agg.verifiedSocialValue)} verified`;
     if (liveChallengesQuery.data) {
-      const active = liveChallengesQuery.data.challenges.filter(
-        c => c.isActive && c.scope === "org",
-      ).length;
-      challengesValue = String(active);
+      challengesValue = String(liveChallengesQuery.data.count);
     }
   } else {
     if (liveStatsQuery.data) {
@@ -213,10 +188,7 @@ export function ManagerHome({ orgId, orgName, firstName }: ManagerHomeProps) {
       if (s.verifiedSocialValue > 0) valueSub = `${formatGBP(s.verifiedSocialValue)} verified`;
     }
     if (liveChallengesQuery.data) {
-      const active = liveChallengesQuery.data.challenges.filter(
-        c => c.isActive && c.scope === "org",
-      ).length;
-      challengesValue = String(active);
+      challengesValue = String(liveChallengesQuery.data.count);
     }
   }
 
@@ -227,13 +199,12 @@ export function ManagerHome({ orgId, orgName, firstName }: ManagerHomeProps) {
       .filter(s => !s.archivedAt)
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
       .slice(0, 3);
-    pulseRows = list.map((s, i) => {
-      const r = liveSurveyResultsQueries[i]?.data;
+    pulseRows = list.map((s) => {
       return {
         id: s.id,
         question: s.question,
-        responses: r?.totals.responses ?? 0,
-        average: r?.totals.average ?? 0,
+        responses: s.totals.responses,
+        average: s.totals.average,
       };
     });
   }

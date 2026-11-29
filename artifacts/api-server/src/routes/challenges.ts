@@ -11,7 +11,9 @@ import {
   organisationsTable,
   usersTable,
 } from "@workspace/db";
-import { eq, and, inArray, gte, lte, desc, asc } from "drizzle-orm";
+import { eq, and, inArray, gte, lte, desc, asc, sql } from "drizzle-orm";
+import { challengeProgress } from "../lib/challengeProgress.js";
+import { readPage, beforeCursor, encodeCursor, FeedPageError } from "../lib/feedPage.js";
 import { randomUUID } from "crypto";
 import crypto from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
@@ -110,7 +112,7 @@ async function listChallengeRecords(
   participantIds: string[],
   suppliedSharingCtx?: OrgSharingContext,
 ) {
-  if (participantIds.length === 0) return [] as typeof impactRecordsTable.$inferSelect[];
+  if (participantIds.length === 0) return [];
 
   const conditions = [
     inArray(impactRecordsTable.userId, participantIds),
@@ -138,7 +140,7 @@ async function listChallengeRecords(
   }
 
   return await db
-    .select()
+    .select({ id: impactRecordsTable.id, userId: impactRecordsTable.userId, resultJson: impactRecordsTable.resultJson })
     .from(impactRecordsTable)
     .where(and(...conditions));
 }
@@ -350,14 +352,27 @@ router.get("/org", authenticate, async (req: AuthenticatedRequest, res) => {
     });
     if (!membership) { res.status(404).json({ error: "You are not a member of any organisation." }); return; }
     const orgId = membership.orgId;
+    const page = readPage(req.query);
+    const myGroupIds = membership.role === "manager" ? [] : await activeGroupIdsFor(userId);
 
-    const orgChallenges = await db
-      .select()
+    const fetched = await db
+      .select({ challenge: challengesTable, pageDate: sql<string>`${challengesTable.startDate}::text` })
       .from(challengesTable)
-      .where(and(eq(challengesTable.scope, "org"), eq(challengesTable.orgId, orgId)))
-      .orderBy(desc(challengesTable.startDate));
+      .where(and(eq(challengesTable.scope, "org"), eq(challengesTable.orgId, orgId),
+        membership.role === "manager" ? undefined : sql`(
+          NOT EXISTS (SELECT 1 FROM challenge_groups cg WHERE cg.challenge_id = ${challengesTable.id})
+          OR EXISTS (SELECT 1 FROM challenge_participants cp WHERE cp.challenge_id = ${challengesTable.id} AND cp.user_id = ${userId})
+          OR EXISTS (SELECT 1 FROM challenge_groups cg WHERE cg.challenge_id = ${challengesTable.id}
+            AND ${myGroupIds.length ? sql`cg.group_id IN (${sql.join(myGroupIds.map(id => sql`${id}`), sql`, `)})` : sql`false`})
+        )`,
+        beforeCursor([sql`${challengesTable.startDate}`, sql`${challengesTable.id}`], page.cursor)))
+      .orderBy(desc(challengesTable.startDate), desc(challengesTable.id))
+      .limit(page.limit + 1);
+    const orgChallenges = fetched.slice(0, page.limit).map(r => r.challenge);
+    const last = fetched[page.limit - 1];
+    const nextCursor = fetched.length > page.limit && last ? encodeCursor([last.pageDate, last.challenge.id]) : null;
 
-    if (orgChallenges.length === 0) { res.json({ challenges: [] }); return; }
+    if (orgChallenges.length === 0) { res.json({ challenges: [], nextCursor }); return; }
     const sharingCtx = await getOrgSharingContext(orgId);
 
     const allIds = orgChallenges.map(c => c.id);
@@ -376,25 +391,17 @@ router.get("/org", authenticate, async (req: AuthenticatedRequest, res) => {
     // Members see challenges for everyone, for their groups, and ones they
     // take part in; managers see them all.
     const groupsByChallenge = await challengeGroups(allIds);
-    const myGroupIds = membership.role === "manager" ? [] : await activeGroupIdsFor(userId);
     const visible = orgChallenges.filter((c) => {
       const groups = groupsByChallenge.get(c.id);
       return membership.role === "manager" || !groups || enrolledSet.has(c.id) || groups.some((g) => myGroupIds.includes(g.id));
     });
 
     const now = Date.now();
+    const progressByChallenge = await challengeProgress(visible, userId, new Map([[orgId, sharingCtx]]));
     const summaries = await Promise.all(
       visible.map(async (c) => {
         const participantIds = partsMap[c.id] ?? [];
-        const records = await listChallengeRecords(c, participantIds, sharingCtx);
-        let total = 0;
-        let mine = 0;
-        for (const r of records) {
-          const p = parseResult(r.resultJson);
-          const contrib = c.goalType === "hours" ? p.totalHours : p.totalValue;
-          total += contrib;
-          if (r.userId === userId) mine += contrib;
-        }
+        const { total = 0, mine = 0 } = progressByChallenge.get(c.id) ?? {};
         const target = Number(c.target);
         const percent = target > 0 ? Math.min(100, Math.round((total / target) * 100)) : 0;
         const hasEnded = c.endDate.getTime() < now;
@@ -420,16 +427,17 @@ router.get("/org", authenticate, async (req: AuthenticatedRequest, res) => {
       }),
     );
 
-    res.json({ challenges: summaries });
+    res.json({ challenges: summaries, nextCursor });
   } catch (err) {
     console.error("Org challenges error:", err);
-    res.status(500).json({ error: "Failed to load challenges" });
+    res.status(err instanceof FeedPageError ? 400 : 500).json({ error: err instanceof FeedPageError ? err.message : "Failed to load challenges" });
   }
 });
 
 router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.user!.id;
+    const page = readPage(req.query);
 
     const participantRows = await db
       .select({ challengeId: challengeParticipantsTable.challengeId })
@@ -447,7 +455,7 @@ router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
     }
 
     if (myChallengeIds.length === 0) {
-      res.json({ challenges: [] }); return;
+      res.json(req.query.view === "count" ? { count: 0 } : { challenges: [], nextCursor: null }); return;
     }
 
     const deactivatedFrom = new Set(
@@ -456,12 +464,27 @@ router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
         .from(orgDeactivatedMembersTable)
         .where(eq(orgDeactivatedMembersTable.userId, userId))).map((r) => r.orgId),
     );
-    const challenges = (await db
-      .select()
+    if (req.query.view === "count") {
+      const [row] = await db.select({ count: sql<number>`count(*)`.mapWith(Number) })
+        .from(challengesTable).where(and(
+          inArray(challengesTable.id, myChallengeIds),
+          eq(challengesTable.scope, "org"),
+          lte(challengesTable.startDate, new Date()), gte(challengesTable.endDate, new Date()),
+          deactivatedFrom.size ? sql`${challengesTable.orgId} NOT IN (${sql.join([...deactivatedFrom].map(id => sql`${id}`), sql`, `)})` : undefined,
+        ));
+      res.json({ count: row?.count ?? 0 }); return;
+    }
+    const fetched = await db
+      .select({ challenge: challengesTable, pageDate: sql<string>`${challengesTable.createdAt}::text` })
       .from(challengesTable)
-      .where(inArray(challengesTable.id, myChallengeIds))
-      .orderBy(desc(challengesTable.createdAt)))
-      .filter((c) => !(c.scope === "org" && c.orgId && deactivatedFrom.has(c.orgId)));
+      .where(and(inArray(challengesTable.id, myChallengeIds),
+        beforeCursor([sql`${challengesTable.createdAt}`, sql`${challengesTable.id}`], page.cursor),
+        deactivatedFrom.size ? sql`(${challengesTable.scope} <> 'org' OR ${challengesTable.orgId} IS NULL OR ${challengesTable.orgId} NOT IN (${sql.join([...deactivatedFrom].map(id => sql`${id}`), sql`, `)}))` : undefined))
+      .orderBy(desc(challengesTable.createdAt), desc(challengesTable.id))
+      .limit(page.limit + 1);
+    const challenges = fetched.slice(0, page.limit).map(r => r.challenge);
+    const last = fetched[page.limit - 1];
+    const nextCursor = fetched.length > page.limit && last ? encodeCursor([last.pageDate, last.challenge.id]) : null;
 
     const now = Date.now();
     const allParticipantsByChallenge = await db
@@ -470,7 +493,7 @@ router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
         userId: challengeParticipantsTable.userId,
       })
       .from(challengeParticipantsTable)
-      .where(inArray(challengeParticipantsTable.challengeId, myChallengeIds));
+      .where(inArray(challengeParticipantsTable.challengeId, challenges.map(c => c.id)));
 
     const partsMap: Record<string, string[]> = {};
     for (const row of allParticipantsByChallenge) {
@@ -483,15 +506,13 @@ router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
         .map(async (orgId) => orgSharingContexts.set(orgId, await getOrgSharingContext(orgId)))
     );
     const groupsByChallenge = await challengeGroups(challenges.map((c) => c.id));
+    const progressByChallenge = await challengeProgress(challenges, userId, orgSharingContexts);
 
     const summaries = await Promise.all(
       challenges.map(async (c) => {
         const participantIds = partsMap[c.id] ?? [];
-        const progress = await computeProgress(
-          c,
-          participantIds,
-          c.orgId ? orgSharingContexts.get(c.orgId) : undefined,
-        );
+        const total = progressByChallenge.get(c.id)?.total ?? 0;
+        const progress = { total: Math.round(total * 100) / 100, percent: Number(c.target) > 0 ? Math.min(100, Math.round(total / Number(c.target) * 100)) : 0 };
         return {
           ...serializeChallenge(c),
           groups: groupsByChallenge.get(c.id) ?? [],
@@ -504,10 +525,10 @@ router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
       })
     );
 
-    res.json({ challenges: summaries });
+    res.json({ challenges: summaries, nextCursor });
   } catch (err) {
     console.error("List challenges error:", err);
-    res.status(500).json({ error: "Failed to load challenges" });
+    res.status(err instanceof FeedPageError ? 400 : 500).json({ error: err instanceof FeedPageError ? err.message : "Failed to load challenges" });
   }
 });
 

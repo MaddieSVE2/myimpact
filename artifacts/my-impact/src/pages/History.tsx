@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo, type ReactNode } from "react";
 import {
-  useGetImpactHistory, useUpdateImpactRecord, useDeleteImpactRecord, useDeleteAllImpactRecords,
-  getGetImpactHistoryQueryKey, useGetAnnualRecap, getGetAnnualRecapQueryKey,
+  useUpdateImpactRecord, useDeleteImpactRecord, useDeleteAllImpactRecords,
+  useGetAnnualRecap, getGetAnnualRecapQueryKey,
 } from "@workspace/api-client-react";
 import type { ImpactResult, SelectedActivity, SavedImpact } from "@workspace/api-client-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,6 +34,8 @@ import {
   Tooltip as RechartsTooltip, ResponsiveContainer,
 } from "recharts";
 import { BASE, apiJson } from "@/lib/api";
+import { useCursorFeed, LoadMoreRecords } from "@/lib/use-cursor-feed";
+import { useImpactHistorySummary } from "@/lib/impact-history-summary";
 
 const LOCAL_HISTORY_KEY = "mi_local_history";
 
@@ -297,16 +299,37 @@ export default function History() {
     ...(filters.q ? { q: filters.q } : {}),
     ...(filters.tags.length > 0 ? { tags: filters.tags.join(",") } : {}),
   };
-  const { data: serverData, isLoading, isError: serverError } = useGetImpactHistory(
-    historyParams,
-    { query: { enabled: isAuthenticated, queryKey: getGetImpactHistoryQueryKey(historyParams) } }
+  const feedParams = new URLSearchParams({ view: "cards", year: String(selectedYear), q: filters.q, tags: filters.tags.join(",") });
+  const historyFeed = useCursorFeed<SavedImpact, "records">(
+    ["/api/impact/history", "cards", historyParams], `/api/impact/history?${feedParams}`, "records", isAuthenticated,
   );
+  const summaryQuery = useImpactHistorySummary(user?.id ?? "", isAuthenticated, {
+    year: selectedYear, q: filters.q || undefined, tags: filters.tags.join(",") || undefined,
+  });
+  const isLoading = historyFeed.isLoading || summaryQuery.isLoading;
+  const serverError = historyFeed.isError || summaryQuery.isError;
 
   const [localRecords, setLocalRecords] = useState<LocalRecord[]>(() =>
     isAuthenticated ? [] : getLocalHistory()
   );
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [focusedRecordId, setFocusedRecordId] = useState<string | null>(null);
+  const detailId = expandedId ?? focusedRecordId;
+  const detailQuery = useQuery<{ records: SavedImpact[] }>({
+    queryKey: ["/api/impact/history", "detail", detailId],
+    enabled: isAuthenticated && !!detailId,
+    queryFn: () => apiJson(`/api/impact/history?recordId=${encodeURIComponent(detailId!)}`),
+  });
+  const pageRecords = historyFeed.data?.records ?? [];
+  const focusedRecord = detailQuery.data?.records[0];
+  const serverData = historyFeed.data ? {
+    records: [
+      ...pageRecords.map(r => focusedRecord?.id === r.id ? focusedRecord : r),
+      ...(focusedRecord && !pageRecords.some(r => r.id === focusedRecord.id) ? [focusedRecord] : []),
+    ],
+    streak: summaryQuery.data?.streak,
+  } : undefined;
   // Set when the user clicks a chart point: the matching record card scrolls
   // into view, expands, and flashes briefly so it's obvious which one it is.
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -317,6 +340,7 @@ export default function History() {
   }, []);
 
   const jumpToRecord = (recordId: string) => {
+    setFocusedRecordId(recordId);
     setExpandedId(recordId);
     setHighlightedId(recordId);
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
@@ -326,6 +350,9 @@ export default function History() {
       recordRefs.current.get(recordId)?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
   };
+  useEffect(() => {
+    if (focusedRecord) recordRefs.current.get(focusedRecord.id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [focusedRecord]);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -377,7 +404,7 @@ export default function History() {
   // at a time, so only sum matches that belong to records in `serverData`
   // (which is already year-filtered by the API). This keeps the year total
   // honest when the user flips between years.
-  const yearRecordIds = new Set((serverData?.records ?? []).map(r => String(r.id)));
+  const yearRecordIds = new Set((summaryQuery.data?.records ?? []).map(r => String(r.id)));
   const lifetimeMatched = (matchInfo?.matches ?? [])
     .filter(m => yearRecordIds.has(String(m.recordId)))
     .reduce((s, m) => s + m.matchedValue, 0);
@@ -611,9 +638,9 @@ export default function History() {
   });
   useEffect(() => {
     if (!pendingEditId || !isAuthenticated) return;
-    const recs = serverData?.records ?? [];
-    if (recs.length === 0) return;
-    const target = recs.find(r => String(r.id) === pendingEditId);
+    if (detailId !== pendingEditId) { setFocusedRecordId(pendingEditId); return; }
+    if (detailQuery.isLoading) return;
+    const target = detailQuery.data?.records.find(r => String(r.id) === pendingEditId);
     setPendingEditId(null);
     if (target) {
       handleEditActivities(target as AnyRecord);
@@ -621,7 +648,7 @@ export default function History() {
       toast({ title: "Entry not found", description: "The entry you tried to edit may be in a different year.", variant: "destructive" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingEditId, isAuthenticated, serverData]);
+  }, [pendingEditId, isAuthenticated, detailId, detailQuery.data, detailQuery.isLoading]);
 
   const handleConfirmDelete = async (recordId: string) => {
     if (isAuthenticated) {
@@ -687,12 +714,12 @@ export default function History() {
 
   const availableTags = useMemo(() => {
     const set = new Set<string>();
-    const serverRecs = isAuthenticated ? (serverData?.records ?? []) : [];
+    const serverRecs = isAuthenticated ? (summaryQuery.data?.records ?? []) : [];
     for (const r of serverRecs) for (const t of (r as { tags?: string[] }).tags ?? []) set.add(t);
     for (const r of localRecords) for (const t of r.tags ?? []) set.add(t);
     for (const t of filters.tags) set.add(t);
     return Array.from(set).sort();
-  }, [isAuthenticated, serverData, localRecords, filters.tags]);
+  }, [isAuthenticated, summaryQuery.data, localRecords, filters.tags]);
 
   if (isLoading && isAuthenticated) {
     return (
@@ -753,7 +780,7 @@ export default function History() {
   // For computing the chart and stats, use the unfiltered set when available
   // so the "all-time" totals stay meaningful.
   const allRecords: AnyRecord[] = isAuthenticated
-    ? allServerRecords // server-filtered; we accept search may shrink the chart
+    ? summaryQuery.data?.records ?? []
     : localRecords;
 
   async function handleTagsChange(recordId: string, nextTags: string[]) {
@@ -951,7 +978,7 @@ export default function History() {
                     below so the shared base remains recognisable. */}
                 <p className="text-2xl font-display font-bold text-foreground" data-testid="text-history-year-total">{formatCurrency(yearTotalBase + lifetimeMatched)}</p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Across {records.length} {records.length === 1 ? "record" : "records"} in {selectedYear}
+                  Across {allRecords.length} {allRecords.length === 1 ? "record" : "records"} in {selectedYear}
                 </p>
                 {lifetimeMatched > 0 && orgName && (
                   <p className="text-[11px] text-primary font-semibold mt-1.5 flex items-center gap-1">
@@ -1164,7 +1191,7 @@ export default function History() {
           {/* Record list */}
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-foreground mb-3">
-              {hasFilter ? `Matching records (${records.length})` : "All records"}
+              {hasFilter ? `Matching records (${allRecords.length})` : "All records"}
             </h3>
             {isFilteredEmpty && (
               <div className="bg-white border border-dashed border-border rounded-xl py-10 text-center">
@@ -1180,6 +1207,9 @@ export default function History() {
                 </button>
               </div>
             )}
+            {isAuthenticated && <LoadMoreRecords feed={historyFeed} />}
+            {detailQuery.isError && <p role="alert" className="text-sm text-destructive">Could not load this entry. Close and reopen it to retry.</p>}
+            {detailQuery.isFetching && <p role="status" className="text-sm text-muted-foreground">Loading entry details…</p>}
             {records.map((record, i) => {
               const isOpen = expandedId === record.id;
               const isEditing = editingId === record.id;
@@ -1651,7 +1681,7 @@ export default function History() {
 
                   {/* Expandable detail */}
                   <AnimatePresence initial={false}>
-                    {isOpen && (
+                    {isOpen && (!isAuthenticated || focusedRecord?.id === record.id) && (
                       <motion.div
                         key="detail"
                         initial={{ height: 0, opacity: 0 }}

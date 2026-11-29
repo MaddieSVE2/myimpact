@@ -54,6 +54,9 @@ import {
   startOfYearUTC,
 } from "../lib/recordAggregation.js";
 import { resolveReportScope, groupCondition, type ReportScope } from "../lib/orgReportScope.js";
+import { historyFeed } from "../lib/historyFeed.js";
+import { readPage, beforeCursor, encodeCursor } from "../lib/feedPage.js";
+import { getTableColumns } from "drizzle-orm";
 
 const router: IRouter = Router();
 
@@ -981,11 +984,74 @@ router.get("/history", authenticate, async (req: AuthenticatedRequest, res) => {
     conditions.push(sql`${impactRecordsTable.tags} @> ARRAY[${sql.join(tagFilters.map((t) => sql`${t}`), sql`, `)}]::text[]`);
   }
 
-  const records = await db
-    .select()
+  const { candidates, links, canonical } = historyFeed(conditions);
+  if (req.query.view === "summary") {
+    // Complete chart/streak data, without full calculations, locations,
+    // verification metadata or activity input payloads.
+    const summaries = await db.with(candidates, links).select({
+      id: impactRecordsTable.id, name: impactRecordsTable.name, period: impactRecordsTable.periodLabel,
+      createdAt: impactRecordsTable.createdAt, entryDate: impactRecordsTable.entryDate,
+      tags: impactRecordsTable.tags,
+      kind: impactRecordsTable.kind,
+      impactResult: sql`jsonb_build_object(
+        'totalValue', ${impactRecordsTable.resultJson}->'totalValue',
+        'totalHours', ${impactRecordsTable.resultJson}->'totalHours',
+        'donationsValue', ${impactRecordsTable.resultJson}->'donationsValue',
+        'sdgBreakdowns', ${impactRecordsTable.resultJson}->'sdgBreakdowns',
+        'activityBreakdowns', coalesce((SELECT jsonb_agg(jsonb_build_object(
+          'activityId', b->'activityId', 'activityName', b->'activityName',
+          'category', b->'category', 'impactValue', b->'impactValue', 'hours', b->'hours'))
+          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${impactRecordsTable.resultJson}->'activityBreakdowns') = 'array'
+            THEN ${impactRecordsTable.resultJson}->'activityBreakdowns' ELSE '[]'::jsonb END) b), '[]'::jsonb))`,
+      activities: sql`coalesce((SELECT jsonb_agg(jsonb_build_object(
+        'activityId', a->'activityId', 'hoursPerYear', a->'hoursPerYear', 'quantity', a->'quantity'))
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${impactRecordsTable.activitiesJson}) = 'array'
+          THEN ${impactRecordsTable.activitiesJson} ELSE '[]'::jsonb END) a), '[]'::jsonb)`,
+    }).from(impactRecordsTable).where(canonical)
+      .orderBy(desc(impactRecordsTable.entryDate), desc(impactRecordsTable.createdAt), desc(impactRecordsTable.id));
+    const profile = await db.query.userProfilesTable.findFirst({
+      where: eq(userProfilesTable.userId, userId), columns: { lastAckedStreakMilestone: true },
+    });
+    res.json({
+      records: summaries.map(r => ({ ...r, id: String(r.id), createdAt: r.createdAt.toISOString(), entryDate: r.entryDate.toISOString().slice(0, 10) })),
+      streak: { ...calculateStreak(summaries.map(r => r.createdAt)), lastAckedMilestone: profile?.lastAckedStreakMilestone ?? 0 },
+    });
+    return;
+  }
+  const page = readPage(req.query);
+  const detailId = typeof req.query.recordId === "string" ? Number(req.query.recordId) : undefined;
+  if (detailId !== undefined && (!Number.isInteger(detailId) || detailId < 1)) {
+    res.status(400).json({ error: "Invalid record ID" }); return;
+  }
+  const fetched = await db.with(candidates, links)
+    .select({ record: {
+      ...getTableColumns(impactRecordsTable),
+      ...(req.query.view === "cards" ? {
+        resultJson: sql`jsonb_build_object(
+          'totalValue', ${impactRecordsTable.resultJson}->'totalValue',
+          'totalHours', ${impactRecordsTable.resultJson}->'totalHours',
+          'activityBreakdowns', coalesce((SELECT jsonb_agg(jsonb_build_object(
+            'activityName', b->'activityName', 'impactValue', b->'impactValue'))
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${impactRecordsTable.resultJson}->'activityBreakdowns') = 'array'
+              THEN ${impactRecordsTable.resultJson}->'activityBreakdowns' ELSE '[]'::jsonb END) b), '[]'::jsonb))`,
+        activitiesJson: sql`'[]'::jsonb`,
+      } : {}),
+    },
+      entryKey: sql<string>`${impactRecordsTable.entryDate}::text`,
+      createdKey: sql<string>`${impactRecordsTable.createdAt}::text`,
+    })
     .from(impactRecordsTable)
-    .where(and(...conditions))
-    .orderBy(desc(impactRecordsTable.entryDate), desc(impactRecordsTable.createdAt));
+    .where(and(canonical,
+      detailId !== undefined ? eq(impactRecordsTable.id, detailId) : beforeCursor([
+        sql`${impactRecordsTable.entryDate}`, sql`${impactRecordsTable.createdAt}`, sql`${impactRecordsTable.id}`,
+      ], page.cursor)))
+    .orderBy(desc(impactRecordsTable.entryDate), desc(impactRecordsTable.createdAt), desc(impactRecordsTable.id))
+    .limit(detailId !== undefined ? 1 : page.limit + 1);
+  const selected = fetched.slice(0, page.limit);
+  const records = selected.map(r => r.record);
+  const last = selected.at(-1);
+  const nextCursor = fetched.length > page.limit && last
+    ? encodeCursor([last.entryKey, last.createdKey, String(last.record.id)]) : null;
 
   // ── Twin dedupe ──────────────────────────────────────────────────────────
   // When a user shares an activity with an organisation a "member-submitted"
@@ -994,55 +1060,19 @@ router.get("/history", authenticate, async (req: AuthenticatedRequest, res) => {
   // personal record, suppress the twin, and carry over its shared-with
   // metadata and verification status so no information is lost.
 
-  const memberSubmittedTwins = records.filter(
-    (r) => r.source === "member-submitted" && r.submittedToOrgId != null,
-  );
-  const personalRecords = records.filter(
-    (r) => !(r.source === "member-submitted" && r.submittedToOrgId != null),
-  );
-
-  // For each twin find its linked personal record using the same three rules
-  // that org-facing views use to exclude personal copies (notOrgTwinCondition).
   const suppressedTwinIds = new Set<number>();
   // personalRecordId → { orgId, orgName (resolved below), twinId }
   const sharedWithMap = new Map<number, { orgId: string; orgName: string; twinId: number }>();
 
-  for (const twin of memberSubmittedTwins) {
-    const orgId = twin.submittedToOrgId!;
-    let linkedPersonalId: number | null = null;
-
-    for (const personal of personalRecords) {
-      // Rule 1: personal's resultJson.orgRecordId → twin.id (member-submit flow).
-      const rj = personal.resultJson as Record<string, unknown> | null;
-      if (rj && typeof rj === "object" && rj.orgRecordId != null) {
-        const orgRecordId = Number(rj.orgRecordId);
-        if (!isNaN(orgRecordId) && orgRecordId === twin.id) {
-          linkedPersonalId = personal.id;
-          break;
-        }
-      }
-      // Rule 2: twin's sourceReportId → personal.id (Review & share flow).
-      if (twin.sourceReportId != null && twin.sourceReportId === personal.id) {
-        linkedPersonalId = personal.id;
-        break;
-      }
-      // Rule 3: legacy fallback — same entryDate + identical activitiesJson.
-      if (
-        (personal.source === "user" || personal.source === "retrospective") &&
-        personal.entryDate.getTime() === twin.entryDate.getTime() &&
-        JSON.stringify(personal.activitiesJson) === JSON.stringify(twin.activitiesJson)
-      ) {
-        linkedPersonalId = personal.id;
-        break;
-      }
-    }
-
-    if (linkedPersonalId != null) {
-      suppressedTwinIds.add(twin.id);
-      if (!sharedWithMap.has(linkedPersonalId)) {
-        sharedWithMap.set(linkedPersonalId, { orgId, orgName: orgId, twinId: twin.id });
-      }
-    }
+  const pageLinks = records.length ? await db.with(candidates, links)
+    .select().from(links).where(inArray(links.personalId, records.map(r => r.id)))
+    .orderBy(desc(links.twinId)) : [];
+  for (const link of pageLinks) {
+    if (link.personalId == null || !link.orgId) continue;
+    suppressedTwinIds.add(link.twinId);
+    if (!sharedWithMap.has(link.personalId)) sharedWithMap.set(link.personalId, {
+      orgId: link.orgId, orgName: link.orgId, twinId: link.twinId,
+    });
   }
 
   // Fetch display names for the sharing orgs.
@@ -1090,7 +1120,7 @@ router.get("/history", authenticate, async (req: AuthenticatedRequest, res) => {
   }
 
   // Deduped list: personal records + unmatched member-submitted records.
-  const deduped = records.filter((r) => !suppressedTwinIds.has(r.id));
+  const deduped = records;
   // ── End twin dedupe ──────────────────────────────────────────────────────
 
   // ── Consented-logging visibility ─────────────────────────────────────────
@@ -1141,12 +1171,6 @@ router.get("/history", authenticate, async (req: AuthenticatedRequest, res) => {
     }
   }
   // ── End consented-logging visibility ─────────────────────────────────────
-
-  const profile = await db.query.userProfilesTable.findFirst({
-    where: eq(userProfilesTable.userId, userId),
-  });
-  const streakInfo = calculateStreak(deduped.map((r) => r.createdAt));
-  const streak = { ...streakInfo, lastAckedMilestone: profile?.lastAckedStreakMilestone ?? 0 };
 
   const recordIds = deduped.map(r => r.id);
   const hoursLockedBy = await managerApprovedBy(recordIds);
@@ -1214,7 +1238,7 @@ router.get("/history", authenticate, async (req: AuthenticatedRequest, res) => {
       : null,
   }));
 
-  res.json({ records: formatted, streak });
+  res.json({ records: formatted, nextCursor });
 });
 
 interface StoredActivityBreakdown {

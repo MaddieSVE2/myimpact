@@ -8,6 +8,7 @@ import { DEMO_ORG_ID } from "@/lib/org-demo-mock";
 import { NumberInput } from "@/components/ui/number-input";
 import { GroupAudiencePicker } from "@/components/org/GroupAudiencePicker";
 import { audienceLabel, type AudienceGroup } from "@/lib/org-groups";
+import { useCursorFeed, LoadMoreRecords } from "@/lib/use-cursor-feed";
 
 interface ApiChallenge {
   id: string;
@@ -102,14 +103,8 @@ function LiveOrgChallengesPanel({ orgId }: { orgId: string }) {
 
   // Every challenge in the organisation, including ones for groups the
   // manager isn't in.
-  const { data, isLoading } = useQuery<{ challenges: ApiChallenge[] }>({
-    queryKey: ["challenges-org"],
-    queryFn: async () => {
-      const res = await fetch(`${BASE}/api/challenges/org`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load");
-      return res.json();
-    },
-  });
+  const challengeFeed = useCursorFeed<ApiChallenge, "challenges">(["challenges-org"], "/api/challenges/org", "challenges");
+  const { data, isLoading } = challengeFeed;
 
   const orgChallenges = useMemo(
     () => (data?.challenges ?? []).filter(c => c.orgId === orgId),
@@ -269,6 +264,7 @@ function LiveOrgChallengesPanel({ orgId }: { orgId: string }) {
       )}
 
       <div className="mt-4">
+        <LoadMoreRecords feed={challengeFeed} />
         {isLoading ? (
           <div className="py-6 flex justify-center">
             <div className="animate-spin w-5 h-5 border-4 border-primary border-t-transparent rounded-full" />

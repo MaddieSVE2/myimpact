@@ -8,6 +8,7 @@ import { OrgPromptsSection } from "@/components/OrgPromptsSection";
 import { NumberInput } from "@/components/ui/number-input";
 import { GroupAudiencePicker } from "@/components/org/GroupAudiencePicker";
 import { BASE, apiJson } from "@/lib/api";
+import { useCursorFeed, LoadMoreRecords } from "@/lib/use-cursor-feed";
 
 
 interface ChallengeSummary {
@@ -30,12 +31,7 @@ interface ChallengeSummary {
 }
 
 function useMyChallenges() {
-  return useQuery<{ challenges: ChallengeSummary[] }>({
-    queryKey: ["challenges-mine"],
-    queryFn: async () => {
-      return apiJson(`/api/challenges/mine`, { errorMessage: "Failed to load challenges" });
-    },
-  });
+  return useCursorFeed<ChallengeSummary, "challenges">(["challenges-mine"], "/api/challenges/mine", "challenges");
 }
 
 function useMyOrg() {
@@ -348,7 +344,8 @@ function CreateChallengeForm({
 }
 
 export default function Challenges() {
-  const { data, isLoading, isError, refetch } = useMyChallenges();
+  const challengeFeed = useMyChallenges();
+  const { data, isLoading, isError, refetch } = challengeFeed;
   const { data: orgData } = useMyOrg();
   const [showCreate, setShowCreate] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
@@ -456,6 +453,7 @@ export default function Challenges() {
         </section>
       )}
 
+      <LoadMoreRecords feed={challengeFeed} />
       {ended.length > 0 && (
         <section>
           <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Ended</h2>

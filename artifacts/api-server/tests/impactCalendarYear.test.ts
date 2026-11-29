@@ -86,7 +86,18 @@ vi.mock("drizzle-orm", () => {
   }
   sql.raw = (s: string): SqlMarker => ({ __sql: true, chunks: [s] });
   sql.join = (...args: unknown[]): SqlMarker => ({ __sql: true, chunks: args });
-  return { eq, gte, lte, lt, and, or, inArray, isNotNull, ilike, desc, asc, sql };
+  return { eq, gte, lte, lt, and, or, inArray, isNotNull, ilike, desc, asc, sql,
+    getTableColumns: (table: unknown) => table };
+});
+
+const historyState = vi.hoisted(() => ({ links: [] as Record<string, unknown>[] }));
+vi.mock("../src/lib/historyFeed.js", async () => {
+  const { historyFeedAdapter } = await import("./historyFeedAdapter.js");
+  return { historyFeed: (conditions: any[]) => {
+    const feed = historyFeedAdapter(state.impactRecords, conditions);
+    historyState.links = feed.rows;
+    return feed;
+  } };
 });
 
 function tableTag(name: string, columns: string[]) {
@@ -126,6 +137,7 @@ vi.mock("@workspace/db", () => {
 
   function tableStore(name: string): Record<string, unknown>[] {
     switch (name) {
+      case "history_links": return historyState.links;
       case "impact_records": return state.impactRecords;
       case "recurring_templates": return state.recurringTemplates;
       case "record_verifications": return state.recordVerifications;
@@ -152,6 +164,8 @@ vi.mock("@workspace/db", () => {
     cols: Record<string, unknown> | undefined,
   ): Record<string, unknown>[] {
     if (!cols) return rows;
+    if (cols.record) return rows.map(r => ({ record: r,
+      entryKey: (r.entryDate as Date).toISOString(), createdKey: (r.createdAt as Date).toISOString() }));
     // Detect aggregate (count) — return single row with count.
     const aggregateKeys: string[] = [];
     for (const [k, v] of Object.entries(cols)) {
@@ -312,6 +326,7 @@ vi.mock("@workspace/db", () => {
   }
 
   const db = {
+    with: (..._ctes: unknown[]) => ({ select: (cols?: Record<string, unknown>) => makeBuilder(cols) }),
     select: (cols?: Record<string, unknown>) => makeBuilder(cols),
     insert: (table: { __tableName: string }) => insertBuilder(table),
     update: (table: { __tableName: string }) => updateBuilder(table),

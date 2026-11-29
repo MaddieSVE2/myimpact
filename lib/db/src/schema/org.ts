@@ -109,6 +109,7 @@ export const orgMembersTable = pgTable("org_members", {
   joinedAt: timestamp("joined_at").defaultNow().notNull(),
 }, (table) => ({
   membershipUnique: unique("org_members_membership_unique").on(table.orgId, table.userId),
+  userStatusIdx: index("org_members_user_status_idx").on(table.userId, table.status),
 }));
 
 // People a manager has deactivated. Their org_members row moves here, so every

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { LoadMoreRecords } from "@/lib/use-cursor-feed";
 import { motion } from "framer-motion";
 import {
   ClipboardList,
@@ -45,6 +46,7 @@ const DEFAULT_SCALE_LABELS = ["Not at all", "A little", "Somewhat", "Quite a bit
 const SCALE_LABEL_MAX_LENGTH = 30;
 
 interface SurveyResults {
+  nextCommentsCursor: string | null;
   survey: SurveyListItem;
   totals: { responses: number; average: number };
   distribution: Array<{ rating: number; count: number }>;
@@ -98,13 +100,18 @@ function useTemplates() {
 }
 
 function useSurveyResults(id: string | null) {
-  return useQuery<SurveyResults>({
+  const query = useInfiniteQuery({
     queryKey: ["org-survey-results", id],
     enabled: !!id,
-    queryFn: async () => {
-      return apiJson(`/api/org/surveys/${id}/results`, { errorMessage: "Failed to load" });
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: SurveyResults) => page.nextCommentsCursor ?? undefined,
+    queryFn: async ({ pageParam }): Promise<SurveyResults> => {
+      return apiJson(`/api/org/surveys/${id}/results${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`, { errorMessage: "Failed to load" });
     },
   });
+  return { ...query, data: query.data ? {
+    ...query.data.pages[0], comments: query.data.pages.flatMap(p => p.comments),
+  } : undefined };
 }
 
 export function PulseSurveysSection() {
@@ -590,7 +597,8 @@ function EditLabelsForm({ survey, onClose }: { survey: SurveyListItem; onClose: 
 }
 
 function SurveyResultsView({ surveyId }: { surveyId: string }) {
-  const { data, isLoading } = useSurveyResults(surveyId);
+  const feed = useSurveyResults(surveyId);
+  const { data, isLoading } = feed;
   if (isLoading || !data) {
     return (
       <div className="border-t border-border p-4 flex justify-center">
@@ -599,6 +607,7 @@ function SurveyResultsView({ surveyId }: { surveyId: string }) {
     );
   }
   return (
+    <>
     <ResultsPanel
       surveyId={surveyId}
       initialDistribution={data.distribution}
@@ -610,6 +619,8 @@ function SurveyResultsView({ surveyId }: { surveyId: string }) {
       commentPrivacyThreshold={data.commentPrivacyThreshold}
       scaleLabels={data.survey.scaleLabels}
     />
+    <LoadMoreRecords feed={feed} />
+    </>
   );
 }
 

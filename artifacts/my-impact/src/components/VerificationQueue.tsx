@@ -5,6 +5,7 @@ import { BadgeCheck, CheckCircle2, XCircle, ShieldCheck, ChevronDown } from "luc
 import { formatCurrency } from "@/lib/utils";
 import EvidenceLightbox, { type EvidenceLightboxData } from "@/components/EvidenceLightbox";
 import { BASE, apiJson } from "@/lib/api";
+import { useCursorFeed, LoadMoreRecords } from "@/lib/use-cursor-feed";
 
 
 export interface PendingVerificationEvidence {
@@ -92,13 +93,7 @@ function lineFormula(l: PendingVerificationLine): string {
 }
 
 export function usePendingVerifications(enabled: boolean) {
-  return useQuery<{ pending: PendingVerification[] }>({
-    queryKey: ["org-pending-verifications"],
-    enabled,
-    queryFn: async () => {
-      return apiJson(`/api/org/verifications/pending`, { errorMessage: "Failed to load pending verifications" });
-    },
-  });
+  return useCursorFeed<PendingVerification, "pending">(["org-pending-verifications"], "/api/org/verifications/pending", "pending", enabled);
 }
 
 /**
@@ -118,7 +113,8 @@ export function usePendingApprovalsCount(enabled: boolean) {
 
 export function VerificationQueue({ orgName }: { orgName: string }) {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError } = usePendingVerifications(true);
+  const feed = usePendingVerifications(true);
+  const { data, isLoading, isError } = feed;
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [rejectingId, setRejectingId] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -470,6 +466,7 @@ export function VerificationQueue({ orgName }: { orgName: string }) {
       {decideMutation.isError && (
         <p className="text-xs text-red-600 mt-2">{(decideMutation.error as Error).message}</p>
       )}
+      <LoadMoreRecords feed={feed} />
       <EvidenceLightbox item={lightbox} onClose={() => setLightbox(null)} />
     </motion.div>
   );

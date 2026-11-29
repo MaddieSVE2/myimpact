@@ -1,8 +1,8 @@
 /**
  * Daily push-reminder dispatcher.
  *
- * Iterates every user with at least one impact record and decides whether
- * to send a "streak at risk" or "recurring activity due" push.
+ * Pages through eligible push subscribers, reading recent streak days and
+ * due-template inputs in batches before deciding which reminders to send.
  *
  *  - streak-at-risk:  user has logged on each of the last N consecutive days
  *                     (N >= 3), did NOT log today, and it is past 18:00 UTC.
@@ -18,17 +18,15 @@
  *   --dry-run            Compute candidates but skip web-push delivery.
  *   --user-email <addr>  Limit to a single user, useful for manual runs.
  */
-import { db, usersTable, impactRecordsTable, recurringTemplatesTable } from "@workspace/db";
-import { eq, sql, isNotNull } from "drizzle-orm";
+import { db, usersTable, impactRecordsTable, recurringTemplatesTable, pushPreferencesTable, pushSubscriptionsTable } from "@workspace/db";
+import { eq, and, gt, gte, lt, asc, inArray, sql } from "drizzle-orm";
 import { sendPushToUser } from "../lib/push.js";
-import { dueOccurrence } from "../lib/recurringSchedule.js";
-import { isSyntheticSeedEmail } from "../lib/demoAccounts.js";
+import { dueOccurrence, startOfDayUTC } from "../lib/recurringSchedule.js";
 
 interface Options {
   dryRun: boolean;
   singleUserEmail?: string;
 }
-
 function parseStringArg(args: string[], name: string): string | undefined {
   const idx = args.findIndex((a) => a === name || a.startsWith(`${name}=`));
   if (idx === -1) return undefined;
@@ -37,20 +35,30 @@ function parseStringArg(args: string[], name: string): string | undefined {
 }
 
 function startOfDay(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
+  return startOfDayUTC(d);
 }
 
-async function loadCandidateUsers(opts: Options) {
+async function loadCandidateUsers(opts: Options, today: Date, after?: string) {
   // Seeded students never sign in, so they have no device to push to. With
   // thousands of them, checking each one's streak would dominate the run.
-  let rows = (await db.select().from(usersTable)).filter((u) => !isSyntheticSeedEmail(u.email));
-  if (opts.singleUserEmail) {
-    const target = opts.singleUserEmail.trim().toLowerCase();
-    rows = rows.filter((u) => u.email.toLowerCase() === target);
-  }
-  return rows;
+  return db.select({ id: usersTable.id, email: usersTable.email, triggers: pushPreferencesTable.triggers })
+    .from(usersTable).leftJoin(pushPreferencesTable, eq(pushPreferencesTable.userId, usersTable.id))
+    .where(and(
+      after ? gt(usersTable.id, after) : undefined,
+      sql`lower(${usersTable.email}) NOT LIKE 'synth-member-%'
+        AND lower(${usersTable.email}) NOT LIKE 'uni-synth-%'
+        AND lower(${usersTable.email}) NOT LIKE '%@demo-organisation.org'
+        AND lower(${usersTable.email}) NOT LIKE '%@myimpact-university.org'`,
+      opts.singleUserEmail ? sql`lower(${usersTable.email}) = ${opts.singleUserEmail.trim().toLowerCase()}` : undefined,
+      // Explicit diagnostics may inspect users without devices. Normal daily
+      // runs do not calculate anything for accounts that cannot receive push.
+      opts.dryRun || opts.singleUserEmail ? undefined : sql`EXISTS (
+        SELECT 1 FROM ${pushSubscriptionsTable} WHERE ${pushSubscriptionsTable.userId} = ${usersTable.id})`,
+      opts.dryRun || opts.singleUserEmail ? undefined : sql`coalesce(${pushPreferencesTable.enabled}, true)
+        AND (${pushPreferencesTable.pausedUntil} IS NULL OR ${pushPreferencesTable.pausedUntil} <= ${today})
+        AND (coalesce(${pushPreferencesTable.triggers}->>'streakAtRisk', 'true') <> 'false'
+          OR coalesce(${pushPreferencesTable.triggers}->>'recurringDue', 'true') <> 'false')`,
+    )).orderBy(asc(usersTable.id)).limit(100);
 }
 
 /**
@@ -60,14 +68,9 @@ async function loadCandidateUsers(opts: Options) {
  * Returns:
  *   { length: number, loggedToday: boolean, loggedYesterday: boolean }
  */
-async function computeStreak(userId: string, today: Date) {
+export function computeStreak(records: Array<{ createdAt: Date }>, today: Date) {
   const earliest = new Date(today);
   earliest.setDate(earliest.getDate() - 30);
-
-  const records = await db
-    .select({ createdAt: impactRecordsTable.createdAt })
-    .from(impactRecordsTable)
-    .where(eq(impactRecordsTable.userId, userId));
 
   const days = new Set<string>();
   for (const r of records) {
@@ -101,8 +104,8 @@ async function computeStreak(userId: string, today: Date) {
   return { length, loggedToday, loggedYesterday };
 }
 
-async function dispatchStreakAtRisk(userId: string, today: Date, opts: Options): Promise<boolean> {
-  const streak = await computeStreak(userId, today);
+async function dispatchStreakAtRisk(userId: string, today: Date, opts: Options, records: Array<{ createdAt: Date }>): Promise<boolean> {
+  const streak = computeStreak(records, today);
   // Only nudge once the streak is meaningful and the user hasn't yet logged
   // today. We send late afternoon onwards (caller decides scheduling).
   if (streak.loggedToday) return false;
@@ -127,11 +130,8 @@ async function dispatchStreakAtRisk(userId: string, today: Date, opts: Options):
   return sent > 0;
 }
 
-async function dispatchRecurringDue(userId: string, today: Date, opts: Options): Promise<boolean> {
-  const templates = await db
-    .select()
-    .from(recurringTemplatesTable)
-    .where(eq(recurringTemplatesTable.userId, userId));
+type ReminderTemplate = { userId: string; label: string; cadence: string; dayOfPeriod: number; anchorDate: Date; lastConfirmedAt: Date | null; lastSkippedAt: Date | null };
+async function dispatchRecurringDue(userId: string, today: Date, opts: Options, templates: ReminderTemplate[]): Promise<boolean> {
   if (templates.length === 0) return false;
 
   // Same rule as the app (lib/recurringSchedule.ts), narrowed to occurrences
@@ -176,22 +176,54 @@ export async function runPushReminders(args: string[]): Promise<boolean> {
   const today = new Date();
   console.log(`[push-reminders] running for ${today.toISOString()}${opts.dryRun ? " (DRY RUN)" : ""}`);
 
-  const users = await loadCandidateUsers(opts);
-  console.log(`[push-reminders] ${users.length} candidate user(s)`);
-
   let streaksSent = 0;
   let recurringSent = 0;
   let errors = 0;
 
-  for (const user of users) {
-    try {
-      if (await dispatchStreakAtRisk(user.id, today, opts)) streaksSent++;
-      if (await dispatchRecurringDue(user.id, today, opts)) recurringSent++;
-    } catch (err) {
-      errors++;
-      console.error(`[push-reminders] ${user.email}:`, (err as Error)?.message);
+  let after: string | undefined;
+  let candidates = 0;
+  while (true) {
+    const users = await loadCandidateUsers(opts, today, after);
+    if (!users.length) break;
+    candidates += users.length;
+    const ids = users.map(u => u.id);
+    const earliest = startOfDay(today);
+    earliest.setUTCDate(earliest.getUTCDate() - 30);
+    const tomorrow = startOfDay(today);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const [records, templates] = await Promise.all([
+      db.select({ userId: impactRecordsTable.userId, createdAt: impactRecordsTable.createdAt })
+        .from(impactRecordsTable).where(and(inArray(impactRecordsTable.userId, ids),
+          gte(impactRecordsTable.createdAt, earliest), lt(impactRecordsTable.createdAt, tomorrow))),
+      db.select({ userId: recurringTemplatesTable.userId, label: recurringTemplatesTable.label,
+        cadence: recurringTemplatesTable.cadence, dayOfPeriod: recurringTemplatesTable.dayOfPeriod,
+        anchorDate: recurringTemplatesTable.anchorDate, lastConfirmedAt: recurringTemplatesTable.lastConfirmedAt,
+        lastSkippedAt: recurringTemplatesTable.lastSkippedAt,
+      }).from(recurringTemplatesTable).where(inArray(recurringTemplatesTable.userId, ids)),
+    ]);
+    const daysByUser = new Map<string, typeof records>();
+    for (const r of records) {
+      const list = daysByUser.get(r.userId) ?? [];
+      list.push(r); daysByUser.set(r.userId, list);
     }
+    const templatesByUser = new Map<string, typeof templates>();
+    for (const t of templates) {
+      const list = templatesByUser.get(t.userId) ?? [];
+      list.push(t); templatesByUser.set(t.userId, list);
+    }
+    for (const user of users) {
+      try {
+        const triggers = opts.dryRun ? null : user.triggers as { streakAtRisk?: boolean; recurringDue?: boolean } | null;
+        if (triggers?.streakAtRisk !== false && await dispatchStreakAtRisk(user.id, today, opts, daysByUser.get(user.id) ?? [])) streaksSent++;
+        if (triggers?.recurringDue !== false && await dispatchRecurringDue(user.id, today, opts, templatesByUser.get(user.id) ?? [])) recurringSent++;
+      } catch (err) {
+        errors++;
+        console.error(`[push-reminders] ${user.email}:`, (err as Error)?.message);
+      }
+    }
+    after = users.at(-1)!.id;
   }
+  console.log(`[push-reminders] ${candidates} candidate user(s)`);
 
   console.log(
     `[push-reminders] done — streakAtRisk: ${streaksSent}, recurringDue: ${recurringSent}, errors: ${errors}`,
@@ -199,6 +231,3 @@ export async function runPushReminders(args: string[]): Promise<boolean> {
 
   return true;
 }
-
-void sql;
-void isNotNull;
