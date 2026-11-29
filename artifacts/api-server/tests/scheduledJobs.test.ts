@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   SCHEDULED_JOBS,
   SCHEDULED_JOB_IDS,
@@ -11,6 +11,15 @@ import { ONBOARDING_STEPS, ONBOARDING_CATCH_UP_DAYS, onboardingSignupWindow } fr
 import { dueOccurrence } from "../src/lib/recurringSchedule.js";
 import { JOB_RUNNERS } from "../src/jobs/index.js";
 import { backupsToPrune, runDatabaseBackup } from "../src/jobs/databaseBackup.js";
+import { getUncachableResendClient } from "../src/lib/resend.js";
+
+const { sendBackupEmail } = vi.hoisted(() => ({ sendBackupEmail: vi.fn().mockResolvedValue({ data: { id: "test" }, error: null }) }));
+vi.mock("../src/lib/resend.js", () => ({
+  getUncachableResendClient: vi.fn().mockResolvedValue({
+    client: { emails: { send: sendBackupEmail } },
+    fromEmail: "test@example.invalid",
+  }),
+}));
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -165,6 +174,10 @@ describe("daily jobs with retryBackoff", () => {
 });
 
 describe("database backup", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.clearAllMocks();
+  });
   it("keeps the newest backups and never touches other files", () => {
     const dir = ".private/backups/prod-daily/";
     const names = [
@@ -179,12 +192,21 @@ describe("database backup", () => {
   });
 
   it("refuses to run outside the published app", async () => {
-    const saved = process.env.REPLIT_DEPLOYMENT;
-    delete process.env.REPLIT_DEPLOYMENT;
-    try {
-      await expect(runDatabaseBackup([])).rejects.toThrow(/outside the published app/);
-    } finally {
-      if (saved !== undefined) process.env.REPLIT_DEPLOYMENT = saved;
-    }
+    vi.stubEnv("REPLIT_DEPLOYMENT", "");
+    vi.stubEnv("BACKUP_NOTIFY_EMAIL", "test@example.invalid");
+    await expect(runDatabaseBackup([])).rejects.toThrow(/outside the published app/);
+    expect(getUncachableResendClient).not.toHaveBeenCalled();
+    expect(sendBackupEmail).not.toHaveBeenCalled();
+  });
+
+  it("still alerts when a production backup fails", async () => {
+    vi.stubEnv("REPLIT_DEPLOYMENT", "1");
+    vi.stubEnv("DATABASE_URL", "");
+    vi.stubEnv("BACKUP_NOTIFY_EMAIL", "test@example.invalid");
+    await expect(runDatabaseBackup([])).rejects.toThrow("DATABASE_URL is not set.");
+    expect(sendBackupEmail).toHaveBeenCalledWith(expect.objectContaining({
+      subject: "My Impact: daily database backup FAILED",
+      text: expect.stringContaining("DATABASE_URL is not set."),
+    }));
   });
 });

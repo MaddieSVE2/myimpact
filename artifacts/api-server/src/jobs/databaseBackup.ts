@@ -87,10 +87,12 @@ async function notifyFailure(error: unknown): Promise<void> {
 }
 
 export async function runDatabaseBackup(args: string[]): Promise<boolean> {
+  // A refused workspace/test run is not a failed production backup.
+  // Keep this outside the notification handler so it cannot send a false alert.
+  if (process.env.REPLIT_DEPLOYMENT !== "1" && !args.includes("--allow-non-production")) {
+    throw new Error("Refusing to run outside the published app: DATABASE_URL here is not the production database.");
+  }
   try {
-    if (process.env.REPLIT_DEPLOYMENT !== "1" && !args.includes("--allow-non-production")) {
-      throw new Error("Refusing to run outside the published app: DATABASE_URL here is not the production database.");
-    }
     const databaseUrl = process.env.DATABASE_URL;
     const privateDir = process.env.PRIVATE_OBJECT_DIR;
     if (!databaseUrl) throw new Error("DATABASE_URL is not set.");
