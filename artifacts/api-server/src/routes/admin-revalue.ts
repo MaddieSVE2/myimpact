@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db, impactRecordsTable } from "@workspace/db";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like, or } from "drizzle-orm";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
 import { isAdminEmail } from "../lib/adminEmails.js";
 import { ONE_OFF_KINDS } from "../lib/impactData.js";
@@ -19,6 +19,7 @@ async function loadPlan() {
       id: impactRecordsTable.id,
       userId: impactRecordsTable.userId,
       kind: impactRecordsTable.kind,
+      name: impactRecordsTable.name,
       entryDate: impactRecordsTable.entryDate,
       activitiesJson: impactRecordsTable.activitiesJson,
       resultJson: impactRecordsTable.resultJson,
@@ -27,7 +28,12 @@ async function loadPlan() {
       submittedToOrgId: impactRecordsTable.submittedToOrgId,
     })
     .from(impactRecordsTable)
-    .where(inArray(impactRecordsTable.kind, [...ONE_OFF_KINDS]));
+    .where(
+      or(
+        inArray(impactRecordsTable.kind, [...ONE_OFF_KINDS]),
+        and(eq(impactRecordsTable.kind, "legacy"), like(impactRecordsTable.name, "Activities on %")),
+      ),
+    );
   const records: RevalueRecord[] = rows.map((r) => ({ ...r, kind: r.kind ?? "", isOrgCopy: r.submittedToOrgId != null }));
   return planRevaluation(records);
 }

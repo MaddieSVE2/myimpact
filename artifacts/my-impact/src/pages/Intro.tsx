@@ -8,12 +8,13 @@ import { HOME_META, FAQ_ITEMS, HOMEPAGE_JSON_LD } from "@/lib/page-metadata";
 import { useWizard } from "@/lib/wizard-context";
 import { useIsMobile } from "@/hooks/use-mobile";
 import RecapBanner from "@/components/RecapBanner";
+import RecapPromoNotice from "@/components/RecapPromoNotice";
 import CalendarHomeWidget from "@/components/CalendarHomeWidget";
 import { useAuth } from "@/lib/auth-context";
 import { QuickLog } from "@/components/QuickLog";
 import { OrgPromptsSection } from "@/components/OrgPromptsSection";
 import { ManagerHome } from "@/components/ManagerHome";
-import { isInRecapWindow, isRecapViewed, getRecapYear } from "@/lib/recap-utils";
+import { isInRecapWindow, isRecapViewed, getRecapYear, isRecapPromoActive } from "@/lib/recap-utils";
 import { useListRecurringTemplates, getListRecurringTemplatesQueryKey } from "@workspace/api-client-react";
 import { useQuery } from "@tanstack/react-query";
 import { HOME_CATEGORY_ARTWORK } from "@/lib/branded-artwork";
@@ -465,7 +466,7 @@ export default function Intro() {
   const isVeteran = situations.includes('armed_forces') || interests.includes('military');
 
   const showRecapBanner =
-    isLoggedIn && isInRecapWindow() && !isRecapViewed(getRecapYear());
+    isLoggedIn && !isRecapPromoActive() && isInRecapWindow() && !isRecapViewed(getRecapYear());
 
   const templatesQuery = useListRecurringTemplates({
     query: { enabled: isLoggedIn, queryKey: getListRecurringTemplatesQueryKey() },
@@ -590,6 +591,8 @@ export default function Intro() {
         canonical={HOME_META.canonical}
         jsonLd={HOMEPAGE_JSON_LD}
       />
+      {/* ── TEMPORARY 2026 RECAP PROMO NOTICE (auto-expires after 4 Jan 2027) ── */}
+      <RecapPromoNotice />
       {/* ── CALENDAR UPCOMING + POST-EVENT PROMPTS (logged-in only) ── */}
       {isLoggedIn ? <CalendarHomeWidget /> : null}
       {/* ── ANNUAL RECAP DISCOVERY ── */}

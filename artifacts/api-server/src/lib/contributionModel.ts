@@ -261,6 +261,9 @@ export interface ReconcilableRecord {
   sourceReportId?: number | null;
   userId?: string | null;
   kind?: string | null;
+  source?: string | null;
+  submittedToOrgId?: string | null;
+  activitiesJson?: unknown;
   entryDate: Date;
   reportingYear?: number | null;
   resultJson: unknown;
@@ -347,12 +350,95 @@ export function contributionRate(result: Record<string, unknown>): number {
   return hours > 0 && contribution > 0 ? round2(contribution / hours) : VOLUNTEER_RATE;
 }
 
+function parseOrgRecordId(resultJson: unknown): number | null {
+  if (resultJson === null || typeof resultJson !== "object") return null;
+  const raw = (resultJson as Record<string, unknown>).orgRecordId;
+  if (typeof raw === "number" && Number.isInteger(raw)) return raw;
+  if (typeof raw === "string" && /^\d+$/.test(raw)) return Number(raw);
+  return null;
+}
+
+/**
+ * Identifies duplicate share/twin records within an input set:
+ *  - org shares created via "Review & share" (`sourceReportId` pointing to an in-set report)
+ *  - personal copies created alongside a member org submission (`resultJson.orgRecordId`
+ *    pointing to an in-set org submission)
+ *  - legacy unlinked personal copies (`source` user/retrospective, no `submittedToOrgId`)
+ *    matching an in-set `member-submitted` org row on (userId, entryDate, activitiesJson).
+ *
+ * Returns a Set of duplicate record references (object identity) so callers
+ * can both subtract their totals in reconciliation and exclude them from
+ * record counts consistently.
+ */
+export function findDuplicateShareOrTwinRecords<T extends ReconcilableRecord>(
+  allRaw: readonly T[],
+): Set<T> {
+  const presentIds = new Set<number>();
+  const legacyOrgPool = new Map<string, number[]>();
+  const usedOrgIds = new Set<number>();
+
+  for (const r of allRaw) {
+    if (typeof r.id === "number") presentIds.add(r.id);
+    if (
+      r.source === "member-submitted" &&
+      r.submittedToOrgId != null &&
+      typeof r.id === "number" &&
+      r.activitiesJson !== undefined
+    ) {
+      const key = `${r.userId ?? ""}|${r.entryDate.getTime()}|${JSON.stringify(r.activitiesJson)}`;
+      const bucket = legacyOrgPool.get(key);
+      if (bucket) bucket.push(r.id);
+      else legacyOrgPool.set(key, [r.id]);
+    }
+  }
+
+  const duplicates = new Set<T>();
+  // Pass A: explicit links first so they claim their orgRecordId before legacy fallback runs.
+  for (const r of allRaw) {
+    if (
+      typeof r.sourceReportId === "number" &&
+      presentIds.has(r.sourceReportId) &&
+      r.sourceReportId !== r.id
+    ) {
+      duplicates.add(r);
+      continue;
+    }
+    const orgRecordId = parseOrgRecordId(r.resultJson);
+    if (orgRecordId !== null && presentIds.has(orgRecordId) && orgRecordId !== r.id) {
+      duplicates.add(r);
+      usedOrgIds.add(orgRecordId);
+    }
+  }
+
+  // Pass B: legacy unlinked twins (created before resultJson.orgRecordId was stored).
+  for (const r of allRaw) {
+    if (duplicates.has(r)) continue;
+    if (
+      (r.source === "user" || r.source === "retrospective") &&
+      r.submittedToOrgId == null &&
+      r.activitiesJson !== undefined
+    ) {
+      const key = `${r.userId ?? ""}|${r.entryDate.getTime()}|${JSON.stringify(r.activitiesJson)}`;
+      const bucket = legacyOrgPool.get(key);
+      if (!bucket) continue;
+      const matchIdx = bucket.findIndex((orgId) => orgId !== r.id && !usedOrgIds.has(orgId));
+      if (matchIdx !== -1) {
+        usedOrgIds.add(bucket[matchIdx]!);
+        duplicates.add(r);
+      }
+    }
+  }
+
+  return duplicates;
+}
+
 /**
  * Computes the double-count adjustment for a set of impact records.
  * Aggregators keep their existing raw sums and subtract
  * `valueExcess` / `hoursExcess`. Records whose kind is anything other than
  * 'annual_estimate' or 'quick_log' never participate, so all-legacy datasets
- * always produce a zero adjustment.
+ * always produce a zero adjustment (except when both sides of a share/twin
+ * pair appear in the same input set).
  */
 export function computeEstimateActualReconciliation(
   records: Iterable<ReconcilableRecord>,
@@ -386,18 +472,14 @@ export function computeEstimateActualReconciliation(
 
   const allRaw = Array.isArray(records) ? records : [...records];
 
-  // Report-share dedupe: an org submission created by sharing a saved Full
-  // Impact Report (sourceReportId set) is a byte-for-byte copy of (a subset
-  // of) that report. When BOTH rows are in the input set — personal
-  // aggregations, where the user's own report and their org share are each
-  // selected — count the underlying activities once by treating the share's
-  // full totals as excess and removing it from estimate/actual grouping.
-  // Org aggregates never see both sides (the personal report is excluded as
-  // a twin), so this pass is a no-op there.
-  const presentIds = new Set<number>();
-  for (const r of allRaw) {
-    if (typeof r.id === "number") presentIds.add(r.id);
-  }
+  // Report-share and org-submission twin dedupe: when BOTH sides of a shared
+  // report (`sourceReportId`) or member-submitted org twin (`orgRecordId` or
+  // legacy matching pair) appear in the input set (personal aggregations),
+  // count the underlying activities once by treating the copy's full totals
+  // as excess and removing it from estimate/actual grouping. Org aggregates
+  // never see both sides (the personal twin is excluded), so this pass is a
+  // no-op there.
+  const duplicateRecords = findDuplicateShareOrTwinRecords(allRaw);
   let duplicateValueExcess = 0;
   let duplicateHoursExcess = 0;
   let duplicateContributionExcess = 0;
@@ -417,11 +499,7 @@ export function computeEstimateActualReconciliation(
   }>();
   const all: ReconcilableRecord[] = [];
   for (const r of allRaw) {
-    if (
-      typeof r.sourceReportId === "number" &&
-      presentIds.has(r.sourceReportId) &&
-      r.sourceReportId !== r.id
-    ) {
+    if (duplicateRecords.has(r)) {
       if (!window || inWindow(r.entryDate)) {
         const result = r.resultJson !== null && typeof r.resultJson === "object"
           ? (r.resultJson as Record<string, unknown>)

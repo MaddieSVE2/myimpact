@@ -308,3 +308,113 @@ describe("deriveReportingYear / parseRecordKind", () => {
     expect(parseRecordKind(undefined)).toBeNull();
   });
 });
+
+describe("org-submission personal twin dedupe", () => {
+  const mkBreakdown = (activityId: string, impactValue: number, hours: number) => ({
+    activityId,
+    activityName: "Befriending or informal companionship support",
+    category: "Community",
+    sdg: "Good Health and Well-Being",
+    sdgColor: "#4C9F38",
+    impactValue,
+    hours,
+  });
+
+  it("deduplicates a personal twin linked via resultJson.orgRecordId", () => {
+    const entryDate = new Date("2026-07-26T00:00:00Z");
+    const orgRow = {
+      id: 75,
+      userId: "u-1",
+      kind: "legacy",
+      source: "member-submitted",
+      submittedToOrgId: "org-1",
+      entryDate,
+      resultJson: {
+        totalValue: 8094.42,
+        totalHours: 2,
+        contributionValue: 24.42,
+        activityBreakdowns: [mkBreakdown("befriending", 8040, 2)],
+      },
+    };
+    const personalTwin = {
+      id: 76,
+      userId: "u-1",
+      kind: "legacy",
+      source: "user",
+      submittedToOrgId: null,
+      entryDate,
+      resultJson: {
+        totalValue: 8094.42,
+        totalHours: 2,
+        contributionValue: 24.42,
+        orgRecordId: 75,
+        activityBreakdowns: [mkBreakdown("befriending", 8040, 2)],
+      },
+    };
+    const recon = computeEstimateActualReconciliation([orgRow, personalTwin]);
+    expect(recon.valueExcess).toBeCloseTo(8094.42, 2);
+    expect(recon.hoursExcess).toBe(2);
+    expect(recon.activities).toHaveLength(1);
+    expect(recon.activities[0]!.excessValue).toBe(8040);
+    expect(recon.activities[0]!.excessHours).toBe(2);
+  });
+
+  it("deduplicates legacy unlinked twins matching on user, entryDate and activitiesJson", () => {
+    const entryDate = new Date("2026-07-25T00:00:00Z");
+    const activitiesJson = [{ activityId: "food_bank", quantity: 5, hoursPerYear: 5 }];
+    const orgRow = {
+      id: 70,
+      userId: "u-1",
+      kind: "legacy",
+      source: "member-submitted",
+      submittedToOrgId: "org-1",
+      activitiesJson,
+      entryDate,
+      resultJson: {
+        totalValue: 214.05,
+        totalHours: 5,
+        contributionValue: 61.05,
+        activityBreakdowns: [mkBreakdown("food_bank", 75, 5)],
+      },
+    };
+    const personalTwin = {
+      id: 71,
+      userId: "u-1",
+      kind: "legacy",
+      source: "user",
+      submittedToOrgId: null,
+      activitiesJson,
+      entryDate,
+      resultJson: {
+        totalValue: 214.05,
+        totalHours: 5,
+        contributionValue: 61.05,
+        activityBreakdowns: [mkBreakdown("food_bank", 75, 5)],
+      },
+    };
+    const recon = computeEstimateActualReconciliation([orgRow, personalTwin]);
+    expect(recon.valueExcess).toBeCloseTo(214.05, 2);
+    expect(recon.hoursExcess).toBe(5);
+  });
+
+  it("leaves a personal twin untouched when the org row is not in the input set", () => {
+    const personalOnly = {
+      id: 76,
+      userId: "u-1",
+      kind: "legacy",
+      source: "user",
+      submittedToOrgId: null,
+      entryDate: new Date("2026-07-26T00:00:00Z"),
+      resultJson: {
+        totalValue: 8094.42,
+        totalHours: 2,
+        contributionValue: 24.42,
+        orgRecordId: 75,
+        activityBreakdowns: [mkBreakdown("befriending", 8040, 2)],
+      },
+    };
+    const recon = computeEstimateActualReconciliation([personalOnly]);
+    expect(recon.valueExcess).toBe(0);
+    expect(recon.hoursExcess).toBe(0);
+  });
+});

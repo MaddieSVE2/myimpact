@@ -106,4 +106,31 @@ describe("planRevaluation", () => {
     expect(ids.has(copy.id)).toBe(false);
     expect(ids.has(later.id)).toBe(true);
   });
+
+  it("re-values legacy single-day member submissions while leaving legacy yearly reports untouched", () => {
+    const singleDay = saved({
+      kind: "legacy",
+      name: "Activities on 26 Jul 2026",
+      activities: [{ activityId: "befriending", quantity: 1, hoursPerYear: 2 }],
+      isOrgCopy: true,
+    });
+    const singleDayPersonal = saved({
+      kind: "legacy",
+      name: "Activities on 26 Jul 2026 (personal)",
+      activities: [{ activityId: "befriending", quantity: 1, hoursPerYear: 2 }],
+    });
+    const yearlyLegacy = saved({
+      kind: "legacy",
+      name: "My Impact Record",
+      activities: [{ activityId: "befriending", quantity: 1, hoursPerYear: 50 }],
+    });
+    const changes = planRevaluation([singleDay, singleDayPersonal, yearlyLegacy]);
+    const ids = new Set(changes.map((c) => c.id));
+    expect(ids.has(singleDay.id)).toBe(true);
+    expect(ids.has(singleDayPersonal.id)).toBe(true);
+    expect(ids.has(yearlyLegacy.id)).toBe(false);
+    for (const c of changes) {
+      expect(c.after).toBe(2 * 15 + 2 * 12.71 + 2 * 15);
+    }
+  });
 });

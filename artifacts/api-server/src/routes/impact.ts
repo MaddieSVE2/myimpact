@@ -31,6 +31,7 @@ import {
   deriveReportingYear,
   type ReportPeriodType,
   computeEstimateActualReconciliation,
+  findDuplicateShareOrTwinRecords,
   parseReportPeriod,
   clampDateToPeriod,
   defaultReportName,
@@ -1501,12 +1502,10 @@ router.get("/recap/:year", authenticate, async (req: AuthenticatedRequest, res) 
       };
     }
 
-    // A share copy of an in-set report is the same underlying report, not an
-    // extra record.
-    const lifetimeIds = new Set(lifetimeRecords.map(r => r.id));
-    const lifetimeRecordCount = lifetimeRecords.filter(
-      r => !(r.sourceReportId != null && lifetimeIds.has(r.sourceReportId)),
-    ).length;
+    // Share copies and org-submission personal twins are the same underlying
+    // contribution, not extra records.
+    const lifetimeDuplicates = findDuplicateShareOrTwinRecords(lifetimeRecords);
+    const lifetimeRecordCount = lifetimeRecords.length - lifetimeDuplicates.size;
     const firstRecord = lifetimeRecords[0] ?? null;
 
     const milestonesEarnedCount = computeMilestoneCount(totalValue, totalHours, categories.size);
@@ -1516,14 +1515,7 @@ router.get("/recap/:year", authenticate, async (req: AuthenticatedRequest, res) 
     res.json({
       year: yearParam,
       hasEnoughActivity,
-      recordCount: (() => {
-        // Same in-set source-report rule as lifetime/YoY counts: a share copy
-        // of an in-year report is the same underlying contribution.
-        const ids = new Set(yearRecords.map(r => r.id));
-        return yearRecords.filter(
-          r => !(r.sourceReportId != null && ids.has(r.sourceReportId)),
-        ).length;
-      })(),
+      recordCount: yearRecords.length - findDuplicateShareOrTwinRecords(yearRecords).size,
       totalValue: Math.round(totalValue * 100) / 100,
       totalHours: Math.round(totalHours * 100) / 100,
       totalDonations: Math.round(totalDonations * 100) / 100,

@@ -18,6 +18,7 @@ export interface RevalueRecord {
   id: number;
   userId: string;
   kind: string;
+  name?: string | null;
   entryDate: Date;
   activitiesJson: unknown;
   resultJson: unknown;
@@ -25,6 +26,21 @@ export interface RevalueRecord {
   totalValue: string | number;
   /** An organisation's copy of a shared entry (it mirrors the member's). */
   isOrgCopy: boolean;
+}
+
+/**
+ * Legacy single-day member submissions saved before `kind = 'quick_log'`
+ * existed (e.g. "Activities on 26 Jul 2026" and "Activities on 26 Jul 2026 (personal)").
+ * Never matches full-year estimates ("My Impact Record", etc.).
+ */
+const LEGACY_SINGLE_DAY_NAME_RE = /^Activities on \d{1,2} [A-Z][a-z]{2} \d{4}( \(personal\))?$/;
+
+export function isOneOffRevaluable(r: Pick<RevalueRecord, "kind" | "name">): boolean {
+  if (ONE_OFF_KINDS.has(r.kind)) return true;
+  if (r.kind === "legacy" && typeof r.name === "string" && LEGACY_SINGLE_DAY_NAME_RE.test(r.name)) {
+    return true;
+  }
+  return false;
 }
 
 export interface RevalueChange {
@@ -95,7 +111,7 @@ function customActivitiesOf(result: Record<string, unknown>) {
  */
 export function planRevaluation(records: RevalueRecord[]): RevalueChange[] {
   const ordered = records
-    .filter((r) => ONE_OFF_KINDS.has(r.kind))
+    .filter((r) => isOneOffRevaluable(r))
     .sort((a, b) => a.userId.localeCompare(b.userId) || a.entryDate.getTime() - b.entryDate.getTime() || a.id - b.id);
   const counted = new Map<string, Set<string>>(); // `${userId}:${year}` -> household ids
   const changes: RevalueChange[] = [];
