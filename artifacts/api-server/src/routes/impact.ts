@@ -1463,6 +1463,7 @@ router.get("/recap/:year", authenticate, async (req: AuthenticatedRequest, res) 
           ...topActivityRaw,
           impactValue: Math.round(topActivityRaw.impactValue * 100) / 100,
           hours: Math.round(topActivityRaw.hours * 100) / 100,
+          quantity: Math.round(topActivityRaw.quantity * 100) / 100,
         }
       : null;
 

@@ -28,6 +28,7 @@ import {
   markRecapViewed,
   getShowMoneyPref,
   setShowMoneyPref as persistShowMoney,
+  formatTopActivityMetric,
 } from "@/lib/recap-utils";
 import {
   buildRecapVideo,
@@ -484,7 +485,12 @@ export default function AnnualRecap() {
         );
       }
       case "topActivity": {
-        const a = recap.topActivity!;
+        const a = recap.topActivity! as NonNullable<typeof recap.topActivity> & {
+          quantity?: number | null;
+          unit?: string | null;
+          unitLabel?: string | null;
+        };
+        const metric = formatTopActivityMetric(a);
         return (
           <StepShell>
             <StepLabel>Your standout activity</StepLabel>
@@ -504,8 +510,8 @@ export default function AnnualRecap() {
             </p>
             <StepCaption>
               {showMoney
-                ? <><strong style={{ color: "#e8622a" }}>{formatCurrency(a.impactValue)}</strong> of value · {formatNumber(a.hours)} hours</>
-                : <><strong style={{ color: "#e8622a" }}>{formatNumber(a.hours)} hours</strong> in {a.category.toLowerCase()}</>}
+                ? <><strong style={{ color: "#e8622a" }}>{formatCurrency(a.impactValue)}</strong> of value · {metric}</>
+                : <><strong style={{ color: "#e8622a" }}>{metric}</strong> in {a.category.toLowerCase()}</>}
             </StepCaption>
           </StepShell>
         );
@@ -844,6 +850,14 @@ export default function AnnualRecap() {
             hours: recap!.topActivity.hours,
             value: recap!.topActivity.impactValue,
             category: recap!.topActivity.category,
+            metricLabel: formatTopActivityMetric(
+              recap!.topActivity as {
+                hours: number;
+                quantity?: number | null;
+                unit?: string | null;
+                unitLabel?: string | null;
+              },
+            ),
           }
         : null,
       biggestRecord:

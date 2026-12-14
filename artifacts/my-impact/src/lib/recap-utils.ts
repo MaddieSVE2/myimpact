@@ -76,3 +76,47 @@ export function setShowMoneyPref(value: boolean): void {
     localStorage.setItem(VALUE_PREF_KEY, String(value));
   } catch {}
 }
+
+/**
+ * Formats the supporting scale metric for the standout activity on the recap
+ * slide and video. For activities valued by a non-hour unit (e.g. people
+ * helped, trees planted, households), shows the quantity and unit instead of
+ * juxtaposing a per-person annual value against a small hour count.
+ */
+export function formatTopActivityMetric(a: {
+  hours: number;
+  quantity?: number | null;
+  unit?: string | null;
+  unitLabel?: string | null;
+}): string {
+  const fmt = (n: number) =>
+    Number.isInteger(n) ? n.toLocaleString("en-GB") : n.toLocaleString("en-GB", { maximumFractionDigits: 1 });
+
+  const qty = typeof a.quantity === "number" && a.quantity > 0 ? a.quantity : 0;
+  const unit = a.unit && a.unit !== "hour" ? a.unit : null;
+
+  if (qty > 0 && unit) {
+    const rawLabel = (a.unitLabel || unit.replace(/_/g, " "))
+      .replace(/\s+per\s+year$/i, "")
+      .trim()
+      .toLowerCase();
+
+    if (qty === 1) {
+      const singular = singulariseUnitLabel(rawLabel);
+      return `1 ${singular}`;
+    }
+    return `${fmt(qty)} ${rawLabel}`;
+  }
+
+  return `${fmt(a.hours)} ${a.hours === 1 ? "hour" : "hours"}`;
+}
+
+function singulariseUnitLabel(label: string): string {
+  if (label === "people") return "person";
+  if (label.startsWith("people ")) return `person ${label.slice("people ".length)}`;
+  if (label === "young people") return "young person";
+  if (label === "children") return "child";
+  if (label.startsWith("bins ")) return `bin ${label.slice("bins ".length)}`;
+  if (label.endsWith("s") && !label.endsWith("ss")) return label.slice(0, -1);
+  return label;
+}

@@ -10,6 +10,7 @@ import { db, impactRecordsTable } from "@workspace/db";
 import { and, desc, eq, gte, isNotNull, lt, or, type SQL } from "drizzle-orm";
 import {
   computeEstimateActualReconciliation,
+  findDuplicateShareOrTwinRecords,
   type ReconciliationResult,
 } from "./contributionModel.js";
 
@@ -100,6 +101,9 @@ interface RecapBreakdownEntry {
   sdgColor?: string;
   impactValue?: number;
   hours?: number;
+  quantity?: number;
+  unit?: string;
+  unitLabel?: string;
 }
 
 interface RecapResultJson {
@@ -139,13 +143,26 @@ export function aggregateRecords(records: ImpactRecordRow[], recon: Reconciliati
   let totalContribution = 0;
   let totalPersonalDevelopment = 0;
 
-  const activityMap = new Map<string, { activityId: string; activityName: string; category: string; sdg: string; sdgColor: string; impactValue: number; hours: number }>();
+  const activityMap = new Map<string, {
+    activityId: string;
+    activityName: string;
+    category: string;
+    sdg: string;
+    sdgColor: string;
+    impactValue: number;
+    hours: number;
+    quantity: number;
+    unit: string | null;
+    unitLabel: string | null;
+  }>();
   const sdgMap = new Map<string, { sdg: string; sdgColor: string; value: number }>();
   const categories = new Set<string>();
+  const duplicateRecords = findDuplicateShareOrTwinRecords(records);
 
   let biggestSession: { recordId: string; name: string; period: string | null; totalValue: number; totalHours: number; createdAt: string } | null = null;
 
   for (const r of records) {
+    const isDuplicate = duplicateRecords.has(r);
     const result = parseRecapResult(r.resultJson);
     const rTotal = result.totalValue ?? 0;
     const rHours = result.totalHours ?? 0;
@@ -175,6 +192,9 @@ export function aggregateRecords(records: ImpactRecordRow[], recon: Reconciliati
       const sdgColor = b.sdgColor ?? "#999";
       const impactValue = typeof b.impactValue === "number" ? b.impactValue : 0;
       const hours = typeof b.hours === "number" ? b.hours : 0;
+      const bUnit = typeof b.unit === "string" && b.unit && b.unit !== "hour" ? b.unit : null;
+      const bUnitLabel = typeof b.unitLabel === "string" && b.unitLabel ? b.unitLabel : null;
+      const bQty = !isDuplicate && bUnit && typeof b.quantity === "number" && b.quantity > 0 ? b.quantity : 0;
 
       if (cat) categories.add(cat);
 
@@ -182,6 +202,15 @@ export function aggregateRecords(records: ImpactRecordRow[], recon: Reconciliati
       if (existing) {
         existing.impactValue += impactValue;
         existing.hours += hours;
+        if (bQty > 0) {
+          if (!existing.unit) {
+            existing.unit = bUnit;
+            existing.unitLabel = bUnitLabel;
+            existing.quantity = bQty;
+          } else if (existing.unit === bUnit) {
+            existing.quantity += bQty;
+          }
+        }
       } else {
         activityMap.set(aId, {
           activityId: aId,
@@ -191,6 +220,9 @@ export function aggregateRecords(records: ImpactRecordRow[], recon: Reconciliati
           sdgColor,
           impactValue,
           hours,
+          quantity: bQty,
+          unit: bQty > 0 ? bUnit : null,
+          unitLabel: bQty > 0 ? bUnitLabel : null,
         });
       }
 

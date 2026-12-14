@@ -27,7 +27,7 @@ export interface RecapVideoData {
   totalHours: number;
   recordCount: number;
   topSdg: { name: string; color: string } | null;
-  topActivity: { name: string; hours: number; value: number; category: string } | null;
+  topActivity: { name: string; hours: number; value: number; category: string; metricLabel?: string } | null;
   biggestRecord: {
     title: string;
     dateLabel: string;
@@ -607,10 +607,11 @@ function sdgScene(
 
 function activityScene(
   data: RecapVideoData,
-  a: { name: string; hours: number; value: number; category: string },
+  a: { name: string; hours: number; value: number; category: string; metricLabel?: string },
   layout: VideoLayout,
 ): Scene {
   const { cx, isLandscape, contentMaxWidth } = layout;
+  const metric = a.metricLabel ?? `${formatNumber(a.hours)} ${a.hours === 1 ? "hour" : "hours"}`;
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
@@ -629,8 +630,8 @@ function activityScene(
         drawCenteredLines(ctx, lines, cx, isLandscape ? 495 : 1000, size * 1.1, COLOR_WHITE);
 
         const caption = data.showMoney
-          ? `${formatCurrency(a.value)} of value · ${formatNumber(a.hours)} hours`
-          : `${formatNumber(a.hours)} hours in ${a.category.toLowerCase()}`;
+          ? `${formatCurrency(a.value)} of value · ${metric}`
+          : `${metric} in ${a.category.toLowerCase()}`;
         const capSize = isLandscape ? 44 : 50;
         setFont(ctx, capSize, 700);
         const capLines = wrapLines(ctx, caption, contentMaxWidth);
