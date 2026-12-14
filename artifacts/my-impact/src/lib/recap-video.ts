@@ -295,28 +295,113 @@ function drawCaption(
   return topY + lines.length * layout.captionLineHeight;
 }
 
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function truncateToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let trimmed = text;
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1).trimEnd();
+  }
+  return `${trimmed}…`;
+}
+
 function introScene(data: RecapVideoData, layout: VideoLayout): Scene {
   const firstName = data.displayName?.trim().split(/\s+/)[0] ?? null;
-  const heading = firstName ? `${firstName}, here's` : "Here's";
+  const possessive = firstName
+    ? `${firstName}${firstName.endsWith("s") ? "'" : "'s"} year in`
+    : "My year in";
   const { cx, isLandscape } = layout;
+
+  interface CoverStat {
+    value: string;
+    label: string;
+    accentColor?: string;
+    dotColor?: string;
+  }
+
+  const stats: CoverStat[] = data.showMoney
+    ? [
+        { value: formatCurrency(data.totalValue), label: "SOCIAL VALUE", accentColor: COLOR_ORANGE },
+        { value: `${formatNumber(data.totalHours)} hrs`, label: "TIME GIVEN" },
+        { value: formatNumber(data.recordCount), label: data.recordCount === 1 ? "RECORD" : "RECORDS" },
+      ]
+    : [
+        { value: `${formatNumber(data.totalHours)} hrs`, label: "TIME GIVEN", accentColor: COLOR_ORANGE },
+        { value: formatNumber(data.recordCount), label: data.recordCount === 1 ? "RECORD" : "RECORDS" },
+        ...(data.topSdg
+          ? [{ value: data.topSdg.name, label: "TOP UN GOAL", dotColor: data.topSdg.color }]
+          : []),
+      ];
+
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
+        // Brand mark at top
+        const logoY = isLandscape ? 120 : 250;
+        if (data.logoImage && data.logoImage.complete && data.logoImage.naturalWidth > 0) {
+          const maxW = isLandscape ? 210 : 260;
+          const maxH = isLandscape ? 64 : 80;
+          const ratio = data.logoImage.naturalHeight / data.logoImage.naturalWidth;
+          let targetW = maxW;
+          let targetH = targetW * ratio;
+          if (targetH > maxH) {
+            targetH = maxH;
+            targetW = targetH / ratio;
+          }
+          ctx.save();
+          ctx.globalAlpha *= 0.92;
+          ctx.drawImage(data.logoImage, cx - targetW / 2, logoY - targetH / 2, targetW, targetH);
+          ctx.restore();
+        } else {
+          setFont(ctx, isLandscape ? 36 : 44, 800, FONT_DISPLAY);
+          ctx.fillStyle = "rgba(255,255,255,0.88)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("My Impact", cx, logoY);
+        }
+
+        // Year eyebrow
         drawEyebrow(
           ctx,
-          `${data.year} · Year in impact`,
+          `${data.year} · Year in social impact`,
           layout,
-          isLandscape ? 260 : 720,
+          isLandscape ? 235 : 420,
           COLOR_ORANGE,
         );
 
-        const titleSize = isLandscape ? 128 : 140;
+        // Two-line editorial cover title
+        const titleSize = isLandscape ? 112 : 122;
         const fittedHeadingSize = fitFontSize(
           ctx,
-          heading,
+          possessive,
           layout.contentMaxWidth,
           titleSize,
-          84,
+          70,
           900,
           FONT_SERIF,
         );
@@ -324,20 +409,90 @@ function introScene(data: RecapVideoData, layout: VideoLayout): Scene {
         ctx.fillStyle = COLOR_WHITE;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(heading, cx, isLandscape ? 415 : 880);
+        ctx.fillText(possessive, cx, isLandscape ? 360 : 590);
 
         setFont(ctx, titleSize, 900, FONT_SERIF, true);
         ctx.fillStyle = COLOR_ORANGE;
-        ctx.fillText("your year.", cx, isLandscape ? 565 : 1050);
+        ctx.fillText("social impact.", cx, isLandscape ? 488 : 745);
 
-        drawCaption(
-          ctx,
-          `${data.recordCount} record${data.recordCount === 1 ? "" : "s"}, ${formatNumber(
-            data.totalHours,
-          )} hours, and a whole lot of difference.`,
-          layout,
-          isLandscape ? 700 : 1200,
-        );
+        // Headline stats strip so the cover screen is immediately meaningful
+        const cardW = isLandscape ? 1360 : 920;
+        const cardH = isLandscape ? 196 : 230;
+        const cardX = cx - cardW / 2;
+        const cardY = isLandscape ? 615 : 945;
+
+        ctx.save();
+        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, isLandscape ? 24 : 28);
+        ctx.fillStyle = "rgba(255,255,255,0.08)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(255,255,255,0.16)";
+        ctx.stroke();
+
+        const colW = cardW / stats.length;
+        stats.forEach((stat, idx) => {
+          const colCx = cardX + colW * idx + colW / 2;
+          if (idx > 0) {
+            const divX = cardX + colW * idx;
+            ctx.beginPath();
+            ctx.moveTo(divX, cardY + 34);
+            ctx.lineTo(divX, cardY + cardH - 34);
+            ctx.strokeStyle = "rgba(255,255,255,0.14)";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+
+          const innerMaxW = colW - (isLandscape ? 56 : 36);
+          const valueStartSize = stat.dotColor
+            ? (isLandscape ? 38 : 34)
+            : (isLandscape ? 58 : 54);
+          const valueMinSize = stat.dotColor ? 24 : 32;
+          const valueSize = fitFontSize(
+            ctx,
+            stat.value,
+            innerMaxW - (stat.dotColor ? 28 : 0),
+            valueStartSize,
+            valueMinSize,
+            900,
+            FONT_DISPLAY,
+          );
+          setFont(ctx, valueSize, 900, FONT_DISPLAY);
+          const displayVal = truncateToWidth(ctx, stat.value, innerMaxW - (stat.dotColor ? 28 : 0));
+          const valY = cardY + cardH * 0.42;
+
+          ctx.textBaseline = "middle";
+          if (stat.dotColor) {
+            const textW = ctx.measureText(displayVal).width;
+            const dotR = isLandscape ? 9 : 8;
+            const gap = 12;
+            const totalW = dotR * 2 + gap + textW;
+            const startX = colCx - totalW / 2;
+            ctx.beginPath();
+            ctx.arc(startX + dotR, valY, dotR, 0, Math.PI * 2);
+            ctx.fillStyle = stat.dotColor;
+            ctx.fill();
+            ctx.fillStyle = COLOR_WHITE;
+            ctx.textAlign = "left";
+            ctx.fillText(displayVal, startX + dotR * 2 + gap, valY);
+          } else {
+            ctx.fillStyle = stat.accentColor ?? COLOR_WHITE;
+            ctx.textAlign = "center";
+            ctx.fillText(displayVal, colCx, valY);
+          }
+
+          setFont(ctx, isLandscape ? 21 : 22, 700, FONT_DISPLAY);
+          ctx.fillStyle = "rgba(255,255,255,0.62)";
+          ctx.textAlign = "center";
+          ctx.fillText(stat.label, colCx, cardY + cardH * 0.74);
+        });
+        ctx.restore();
+
+        // Subtle footer URL
+        setFont(ctx, isLandscape ? 28 : 34, 700, FONT_DISPLAY);
+        ctx.fillStyle = "rgba(255,255,255,0.5)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(data.appUrl, cx, isLandscape ? 945 : 1660);
       });
     },
   };
@@ -623,12 +778,16 @@ function paintFrame(
     if (t < start || t > end) continue;
     const localT = t - start;
     let alpha = 1;
-    if (localT < CROSSFADE) {
+    if (i > 0 && localT < CROSSFADE) {
       alpha = localT / CROSSFADE;
     } else if (end - t < CROSSFADE && i < timeline.scenes.length - 1) {
       alpha = (end - t) / CROSSFADE;
     }
-    timeline.scenes[i].paint(ctx, alpha, localT);
+    // Keep the opening title card settled at full opacity from frame 0 so
+    // platforms like LinkedIn that use the first frame as a thumbnail show
+    // the title instead of a blank background.
+    const paintLocalT = i === 0 ? Math.max(localT, 0.6) : localT;
+    timeline.scenes[i].paint(ctx, alpha, paintLocalT);
   }
 }
 
@@ -761,7 +920,7 @@ export async function buildRecapPoster(
   if (!ctx) throw new Error("Could not get 2D canvas context");
 
   drawBackground(ctx, layout, 0);
-  outroScene(data, layout).paint(ctx, 1, 1);
+  introScene(data, layout).paint(ctx, 1, 1);
 
   return await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
