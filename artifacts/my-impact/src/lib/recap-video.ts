@@ -1,7 +1,14 @@
 import { formatCurrency, formatNumber } from "@/lib/utils";
 
-export const VIDEO_WIDTH = 1080;
-export const VIDEO_HEIGHT = 1920;
+export type RecapVideoFormat = "portrait" | "landscape";
+
+export const VIDEO_DIMENSIONS: Record<RecapVideoFormat, { width: number; height: number }> = {
+  portrait: { width: 1080, height: 1920 },
+  landscape: { width: 1920, height: 1080 },
+};
+
+export const VIDEO_WIDTH = VIDEO_DIMENSIONS.portrait.width;
+export const VIDEO_HEIGHT = VIDEO_DIMENSIONS.portrait.height;
 export const SCENE_DURATION = 2.4;
 export const CROSSFADE = 0.4;
 export const FPS = 30;
@@ -32,13 +39,53 @@ export interface RecapVideoData {
 }
 
 export interface RecapVideoOptions {
+  format?: RecapVideoFormat;
+  musicUrl?: string | null;
   onProgress?: (progress: number) => void;
+}
+
+export interface RecapPosterOptions {
+  format?: RecapVideoFormat;
 }
 
 export interface RecapVideoResult {
   blob: Blob;
   mimeType: string;
   extension: "mp4" | "webm";
+  format: RecapVideoFormat;
+  hasAudio: boolean;
+}
+
+interface VideoLayout {
+  format: RecapVideoFormat;
+  width: number;
+  height: number;
+  cx: number;
+  isLandscape: boolean;
+  eyebrowSize: number;
+  eyebrowSpacing: number;
+  captionSize: number;
+  captionLineHeight: number;
+  captionMaxWidth: number;
+  contentMaxWidth: number;
+}
+
+function getLayout(format: RecapVideoFormat): VideoLayout {
+  const { width, height } = VIDEO_DIMENSIONS[format];
+  const isLandscape = format === "landscape";
+  return {
+    format,
+    width,
+    height,
+    cx: width / 2,
+    isLandscape,
+    eyebrowSize: isLandscape ? 32 : 38,
+    eyebrowSpacing: isLandscape ? 5 : 6,
+    captionSize: isLandscape ? 38 : 44,
+    captionLineHeight: isLandscape ? 52 : 60,
+    captionMaxWidth: isLandscape ? 1320 : 860,
+    contentMaxWidth: isLandscape ? 1520 : 940,
+  };
 }
 
 export function isVideoExportSupported(): boolean {
@@ -46,17 +93,26 @@ export function isVideoExportSupported(): boolean {
   if (typeof MediaRecorder === "undefined") return false;
   if (typeof HTMLCanvasElement === "undefined") return false;
   if (typeof HTMLCanvasElement.prototype.captureStream !== "function") return false;
-  return pickMimeType() !== null;
+  return pickMimeType(false) !== null;
 }
 
-function pickMimeType(): { mimeType: string; extension: "mp4" | "webm" } | null {
-  const candidates: Array<{ mimeType: string; extension: "mp4" | "webm" }> = [
-    { mimeType: "video/mp4;codecs=avc1", extension: "mp4" },
-    { mimeType: "video/mp4", extension: "mp4" },
-    { mimeType: "video/webm;codecs=vp9", extension: "webm" },
-    { mimeType: "video/webm;codecs=vp8", extension: "webm" },
-    { mimeType: "video/webm", extension: "webm" },
-  ];
+function pickMimeType(withAudio: boolean): { mimeType: string; extension: "mp4" | "webm" } | null {
+  const candidates: Array<{ mimeType: string; extension: "mp4" | "webm" }> = withAudio
+    ? [
+        { mimeType: "video/mp4;codecs=avc1.42E01E,mp4a.40.2", extension: "mp4" },
+        { mimeType: "video/mp4;codecs=avc1,mp4a.40.2", extension: "mp4" },
+        { mimeType: "video/mp4", extension: "mp4" },
+        { mimeType: "video/webm;codecs=vp9,opus", extension: "webm" },
+        { mimeType: "video/webm;codecs=vp8,opus", extension: "webm" },
+        { mimeType: "video/webm", extension: "webm" },
+      ]
+    : [
+        { mimeType: "video/mp4;codecs=avc1", extension: "mp4" },
+        { mimeType: "video/mp4", extension: "mp4" },
+        { mimeType: "video/webm;codecs=vp9", extension: "webm" },
+        { mimeType: "video/webm;codecs=vp8", extension: "webm" },
+        { mimeType: "video/webm", extension: "webm" },
+      ];
   for (const c of candidates) {
     try {
       if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
@@ -67,14 +123,14 @@ function pickMimeType(): { mimeType: string; extension: "mp4" | "webm" } | null 
   return null;
 }
 
-function buildScenes(data: RecapVideoData): Scene[] {
+function buildScenes(data: RecapVideoData, layout: VideoLayout): Scene[] {
   const scenes: Scene[] = [];
-  scenes.push(introScene(data));
-  scenes.push(headlineScene(data));
-  if (data.topSdg) scenes.push(sdgScene(data, data.topSdg));
-  if (data.topActivity) scenes.push(activityScene(data, data.topActivity));
-  if (data.biggestRecord) scenes.push(biggestScene(data, data.biggestRecord));
-  scenes.push(outroScene(data));
+  scenes.push(introScene(data, layout));
+  scenes.push(headlineScene(data, layout));
+  if (data.topSdg) scenes.push(sdgScene(data, data.topSdg, layout));
+  if (data.topActivity) scenes.push(activityScene(data, data.topActivity, layout));
+  if (data.biggestRecord) scenes.push(biggestScene(data, data.biggestRecord, layout));
+  scenes.push(outroScene(data, layout));
   return scenes;
 }
 
@@ -100,27 +156,30 @@ function withFade(
   ctx.restore();
 }
 
-function drawBackground(ctx: CanvasRenderingContext2D, t: number) {
+function drawBackground(ctx: CanvasRenderingContext2D, layout: VideoLayout, t: number) {
+  const { width, height, isLandscape } = layout;
   ctx.fillStyle = COLOR_BG;
-  ctx.fillRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+  ctx.fillRect(0, 0, width, height);
 
-  // top-right orange blob, slowly drifting
-  const cx1 = 880 + Math.sin(t * 0.35) * 60;
-  const cy1 = 240 + Math.cos(t * 0.4) * 40;
-  const grad1 = ctx.createRadialGradient(cx1, cy1, 0, cx1, cy1, 760);
+  // Top-right orange blob, slowly drifting
+  const cx1 = (isLandscape ? width * 0.85 : 880) + Math.sin(t * 0.35) * 60;
+  const cy1 = (isLandscape ? height * 0.16 : 240) + Math.cos(t * 0.4) * 40;
+  const r1 = isLandscape ? 780 : 760;
+  const grad1 = ctx.createRadialGradient(cx1, cy1, 0, cx1, cy1, r1);
   grad1.addColorStop(0, "rgba(232,98,42,0.55)");
   grad1.addColorStop(1, "rgba(232,98,42,0)");
   ctx.fillStyle = grad1;
-  ctx.fillRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+  ctx.fillRect(0, 0, width, height);
 
-  // bottom-left teal blob
-  const cx2 = 180 + Math.cos(t * 0.3) * 60;
-  const cy2 = 1700 + Math.sin(t * 0.45) * 40;
-  const grad2 = ctx.createRadialGradient(cx2, cy2, 0, cx2, cy2, 640);
+  // Bottom-left teal blob
+  const cx2 = (isLandscape ? width * 0.14 : 180) + Math.cos(t * 0.3) * 60;
+  const cy2 = (isLandscape ? height * 0.86 : 1700) + Math.sin(t * 0.45) * 40;
+  const r2 = isLandscape ? 680 : 640;
+  const grad2 = ctx.createRadialGradient(cx2, cy2, 0, cx2, cy2, r2);
   grad2.addColorStop(0, "rgba(86,160,180,0.45)");
   grad2.addColorStop(1, "rgba(86,160,180,0)");
   ctx.fillStyle = grad2;
-  ctx.fillRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+  ctx.fillRect(0, 0, width, height);
 }
 
 function setFont(
@@ -194,16 +253,15 @@ function drawCenteredLines(
 function drawEyebrow(
   ctx: CanvasRenderingContext2D,
   text: string,
-  centerX: number,
+  layout: VideoLayout,
   y: number,
   color: string = "rgba(255,255,255,0.55)",
 ) {
-  setFont(ctx, 38, 800);
+  setFont(ctx, layout.eyebrowSize, 800);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = color;
-  // letter-spacing emulation
-  const spacing = 6;
+  const spacing = layout.eyebrowSpacing;
   const upper = text.toUpperCase();
   let totalWidth = 0;
   const widths: number[] = [];
@@ -213,7 +271,7 @@ function drawEyebrow(
     totalWidth += w;
   }
   totalWidth += spacing * (upper.length - 1);
-  let x = centerX - totalWidth / 2;
+  let x = layout.cx - totalWidth / 2;
   for (let i = 0; i < upper.length; i++) {
     ctx.fillText(upper[i], x + widths[i] / 2, y);
     x += widths[i] + spacing;
@@ -223,105 +281,131 @@ function drawEyebrow(
 function drawCaption(
   ctx: CanvasRenderingContext2D,
   text: string,
-  centerX: number,
+  layout: VideoLayout,
   topY: number,
-  maxWidth: number,
 ) {
-  setFont(ctx, 44, 500);
+  setFont(ctx, layout.captionSize, 500);
   ctx.fillStyle = "rgba(255,255,255,0.78)";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  const lines = wrapLines(ctx, text, maxWidth);
-  const lineHeight = 60;
+  const lines = wrapLines(ctx, text, layout.captionMaxWidth);
   lines.forEach((line, i) => {
-    ctx.fillText(line, centerX, topY + i * lineHeight);
+    ctx.fillText(line, layout.cx, topY + i * layout.captionLineHeight);
   });
-  return topY + lines.length * lineHeight;
+  return topY + lines.length * layout.captionLineHeight;
 }
 
-function introScene(data: RecapVideoData): Scene {
+function introScene(data: RecapVideoData, layout: VideoLayout): Scene {
   const firstName = data.displayName?.trim().split(/\s+/)[0] ?? null;
   const heading = firstName ? `${firstName}, here's` : "Here's";
+  const { cx, isLandscape } = layout;
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
-        drawEyebrow(ctx, `${data.year} · Year in impact`, VIDEO_WIDTH / 2, 720, COLOR_ORANGE);
+        drawEyebrow(
+          ctx,
+          `${data.year} · Year in impact`,
+          layout,
+          isLandscape ? 260 : 720,
+          COLOR_ORANGE,
+        );
 
-        setFont(ctx, 140, 900, FONT_SERIF);
+        const titleSize = isLandscape ? 128 : 140;
+        const fittedHeadingSize = fitFontSize(
+          ctx,
+          heading,
+          layout.contentMaxWidth,
+          titleSize,
+          84,
+          900,
+          FONT_SERIF,
+        );
+        setFont(ctx, fittedHeadingSize, 900, FONT_SERIF);
         ctx.fillStyle = COLOR_WHITE;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(heading, VIDEO_WIDTH / 2, 880);
+        ctx.fillText(heading, cx, isLandscape ? 415 : 880);
 
-        setFont(ctx, 140, 900, FONT_SERIF, true);
+        setFont(ctx, titleSize, 900, FONT_SERIF, true);
         ctx.fillStyle = COLOR_ORANGE;
-        ctx.fillText("your year.", VIDEO_WIDTH / 2, 1050);
+        ctx.fillText("your year.", cx, isLandscape ? 565 : 1050);
 
         drawCaption(
           ctx,
           `${data.recordCount} record${data.recordCount === 1 ? "" : "s"}, ${formatNumber(
             data.totalHours,
           )} hours, and a whole lot of difference.`,
-          VIDEO_WIDTH / 2,
-          1200,
-          860,
+          layout,
+          isLandscape ? 700 : 1200,
         );
       });
     },
   };
 }
 
-function headlineScene(data: RecapVideoData): Scene {
+function headlineScene(data: RecapVideoData, layout: VideoLayout): Scene {
+  const { cx, isLandscape, contentMaxWidth } = layout;
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
         if (data.showMoney) {
-          drawEyebrow(ctx, "Total social value", VIDEO_WIDTH / 2, 760);
+          drawEyebrow(ctx, "Total social value", layout, isLandscape ? 280 : 760);
 
           const text = formatCurrency(data.totalValue);
-          const size = fitFontSize(ctx, text, 940, 280, 140, 900, FONT_DISPLAY);
+          const size = fitFontSize(
+            ctx,
+            text,
+            contentMaxWidth,
+            isLandscape ? 240 : 280,
+            120,
+            900,
+            FONT_DISPLAY,
+          );
           setFont(ctx, size, 900, FONT_DISPLAY);
           ctx.fillStyle = COLOR_ORANGE;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(text, VIDEO_WIDTH / 2, 990);
+          ctx.fillText(text, cx, isLandscape ? 510 : 990);
 
           drawCaption(
             ctx,
             `Across ${formatNumber(data.totalHours)} hours of work that mattered in ${data.year}.`,
-            VIDEO_WIDTH / 2,
-            1200,
-            860,
+            layout,
+            isLandscape ? 710 : 1200,
           );
         } else {
-          drawEyebrow(ctx, "Hours given", VIDEO_WIDTH / 2, 760);
+          drawEyebrow(ctx, "Hours given", layout, isLandscape ? 280 : 760);
 
           const num = formatNumber(data.totalHours);
-          setFont(ctx, 280, 900, FONT_DISPLAY);
+          const numSize = isLandscape ? 240 : 280;
+          const unitSize = isLandscape ? 104 : 120;
+          const figY = isLandscape ? 510 : 990;
+
+          setFont(ctx, numSize, 900, FONT_DISPLAY);
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           const numWidth = ctx.measureText(num).width;
-          setFont(ctx, 120, 700, FONT_DISPLAY);
+          setFont(ctx, unitSize, 700, FONT_DISPLAY);
           const hrsWidth = ctx.measureText(" hrs").width;
           const total = numWidth + hrsWidth;
-          let cursor = VIDEO_WIDTH / 2 - total / 2;
-          setFont(ctx, 280, 900, FONT_DISPLAY);
+          let cursor = cx - total / 2;
+          setFont(ctx, numSize, 900, FONT_DISPLAY);
           ctx.fillStyle = COLOR_WHITE;
           ctx.textAlign = "left";
-          ctx.fillText(num, cursor, 990);
+          ctx.fillText(num, cursor, figY);
           cursor += numWidth;
-          setFont(ctx, 120, 700, FONT_DISPLAY);
+          setFont(ctx, unitSize, 700, FONT_DISPLAY);
           ctx.fillStyle = "rgba(255,255,255,0.55)";
-          ctx.fillText(" hrs", cursor, 990);
+          ctx.fillText(" hrs", cursor, figY);
           ctx.textAlign = "center";
+
           drawCaption(
             ctx,
             data.totalHours >= 100
               ? "An extraordinary amount of time given to others."
               : "Every hour adds up. Yours did this year.",
-            VIDEO_WIDTH / 2,
-            1200,
-            860,
+            layout,
+            isLandscape ? 710 : 1200,
           );
         }
       });
@@ -329,33 +413,37 @@ function headlineScene(data: RecapVideoData): Scene {
   };
 }
 
-function sdgScene(data: RecapVideoData, sdg: { name: string; color: string }): Scene {
+function sdgScene(
+  data: RecapVideoData,
+  sdg: { name: string; color: string },
+  layout: VideoLayout,
+): Scene {
+  const { cx, isLandscape, contentMaxWidth } = layout;
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
-        drawEyebrow(ctx, "Your top UN goal", VIDEO_WIDTH / 2, 720);
+        drawEyebrow(ctx, "Your top UN goal", layout, isLandscape ? 260 : 720);
 
-        // Wrap and size SDG name
-        let size = 130;
+        let size = isLandscape ? 116 : 130;
+        const maxLines = isLandscape ? 2 : 3;
         let lines: string[] = [];
-        while (size > 60) {
+        while (size > 56) {
           setFont(ctx, size, 900, FONT_DISPLAY);
-          lines = wrapLines(ctx, sdg.name, 940);
-          if (lines.length <= 3) break;
+          lines = wrapLines(ctx, sdg.name, contentMaxWidth);
+          if (lines.length <= maxLines) break;
           size -= 6;
         }
         setFont(ctx, size, 900, FONT_DISPLAY);
-        const lineHeight = size * 1.05;
-        drawCenteredLines(ctx, lines, VIDEO_WIDTH / 2, 1000, lineHeight, sdg.color);
+        const lineHeight = size * 1.08;
+        drawCenteredLines(ctx, lines, cx, isLandscape ? 500 : 1000, lineHeight, sdg.color);
 
         drawCaption(
           ctx,
           data.showMoney && data.topSdg
-            ? `The goal you contributed to most this year.`
-            : `This was the goal you contributed to most.`,
-          VIDEO_WIDTH / 2,
-          1280,
-          860,
+            ? "The goal you contributed to most this year."
+            : "This was the goal you contributed to most.",
+          layout,
+          isLandscape ? 720 : 1280,
         );
       });
     },
@@ -365,31 +453,33 @@ function sdgScene(data: RecapVideoData, sdg: { name: string; color: string }): S
 function activityScene(
   data: RecapVideoData,
   a: { name: string; hours: number; value: number; category: string },
+  layout: VideoLayout,
 ): Scene {
+  const { cx, isLandscape, contentMaxWidth } = layout;
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
-        drawEyebrow(ctx, "Your standout activity", VIDEO_WIDTH / 2, 720);
+        drawEyebrow(ctx, "Your standout activity", layout, isLandscape ? 260 : 720);
 
-        let size = 120;
+        let size = isLandscape ? 110 : 120;
+        const maxLines = isLandscape ? 2 : 3;
         let lines: string[] = [];
-        while (size > 56) {
+        while (size > 54) {
           setFont(ctx, size, 900, FONT_DISPLAY);
-          lines = wrapLines(ctx, a.name, 940);
-          if (lines.length <= 3) break;
+          lines = wrapLines(ctx, a.name, contentMaxWidth);
+          if (lines.length <= maxLines) break;
           size -= 6;
         }
         setFont(ctx, size, 900, FONT_DISPLAY);
-        drawCenteredLines(ctx, lines, VIDEO_WIDTH / 2, 1000, size * 1.1, COLOR_WHITE);
+        drawCenteredLines(ctx, lines, cx, isLandscape ? 495 : 1000, size * 1.1, COLOR_WHITE);
 
         const caption = data.showMoney
           ? `${formatCurrency(a.value)} of value · ${formatNumber(a.hours)} hours`
           : `${formatNumber(a.hours)} hours in ${a.category.toLowerCase()}`;
-        setFont(ctx, 50, 700);
-        ctx.fillStyle = COLOR_ORANGE;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(caption, VIDEO_WIDTH / 2, 1320);
+        const capSize = isLandscape ? 44 : 50;
+        setFont(ctx, capSize, 700);
+        const capLines = wrapLines(ctx, caption, contentMaxWidth);
+        drawCenteredLines(ctx, capLines, cx, isLandscape ? 730 : 1320, capSize * 1.25, COLOR_ORANGE);
       });
     },
   };
@@ -398,94 +488,109 @@ function activityScene(
 function biggestScene(
   data: RecapVideoData,
   b: { title: string; dateLabel: string; totalValue: number; totalHours: number },
+  layout: VideoLayout,
 ): Scene {
+  const { cx, isLandscape, contentMaxWidth } = layout;
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
-        drawEyebrow(ctx, "Biggest single record", VIDEO_WIDTH / 2, 700);
+        drawEyebrow(ctx, "Biggest single record", layout, isLandscape ? 225 : 700);
 
-        let size = 90;
+        let size = isLandscape ? 78 : 90;
+        const maxLines = isLandscape ? 2 : 3;
         let lines: string[] = [];
-        while (size > 48) {
+        while (size > 44) {
           setFont(ctx, size, 800, FONT_DISPLAY);
-          lines = wrapLines(ctx, b.title, 940);
-          if (lines.length <= 3) break;
+          lines = wrapLines(ctx, b.title, contentMaxWidth);
+          if (lines.length <= maxLines) break;
           size -= 4;
         }
         setFont(ctx, size, 800, FONT_DISPLAY);
-        drawCenteredLines(ctx, lines, VIDEO_WIDTH / 2, 880, size * 1.15, COLOR_WHITE);
+        drawCenteredLines(ctx, lines, cx, isLandscape ? 380 : 880, size * 1.15, COLOR_WHITE);
 
-        setFont(ctx, 36, 600);
+        setFont(ctx, isLandscape ? 32 : 36, 600);
         ctx.fillStyle = "rgba(255,255,255,0.55)";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(b.dateLabel, VIDEO_WIDTH / 2, 1080);
+        ctx.fillText(b.dateLabel, cx, isLandscape ? 520 : 1080);
 
+        const valueY = isLandscape ? 700 : 1280;
         if (data.showMoney) {
           const text = formatCurrency(b.totalValue);
-          const fs = fitFontSize(ctx, text, 940, 220, 120, 900, FONT_DISPLAY);
+          const fs = fitFontSize(
+            ctx,
+            text,
+            contentMaxWidth,
+            isLandscape ? 196 : 220,
+            110,
+            900,
+            FONT_DISPLAY,
+          );
           setFont(ctx, fs, 900, FONT_DISPLAY);
           ctx.fillStyle = COLOR_ORANGE;
-          ctx.fillText(text, VIDEO_WIDTH / 2, 1280);
+          ctx.fillText(text, cx, valueY);
         } else {
           const num = formatNumber(b.totalHours);
-          setFont(ctx, 220, 900, FONT_DISPLAY);
+          const numSize = isLandscape ? 196 : 220;
+          const unitSize = isLandscape ? 88 : 100;
+          setFont(ctx, numSize, 900, FONT_DISPLAY);
           const numWidth = ctx.measureText(num).width;
-          setFont(ctx, 100, 700, FONT_DISPLAY);
+          setFont(ctx, unitSize, 700, FONT_DISPLAY);
           const hrsWidth = ctx.measureText(" hrs").width;
           const total = numWidth + hrsWidth;
-          let cursor = VIDEO_WIDTH / 2 - total / 2;
-          setFont(ctx, 220, 900, FONT_DISPLAY);
+          let cursor = cx - total / 2;
+          setFont(ctx, numSize, 900, FONT_DISPLAY);
           ctx.fillStyle = COLOR_WHITE;
           ctx.textAlign = "left";
-          ctx.fillText(num, cursor, 1280);
+          ctx.fillText(num, cursor, valueY);
           cursor += numWidth;
-          setFont(ctx, 100, 700, FONT_DISPLAY);
+          setFont(ctx, unitSize, 700, FONT_DISPLAY);
           ctx.fillStyle = "rgba(255,255,255,0.55)";
-          ctx.fillText(" hrs", cursor, 1280);
+          ctx.fillText(" hrs", cursor, valueY);
         }
       });
     },
   };
 }
 
-function outroScene(data: RecapVideoData): Scene {
+function outroScene(data: RecapVideoData, layout: VideoLayout): Scene {
+  const { cx, isLandscape } = layout;
   return {
     paint(ctx, alpha, localT) {
       withFade(ctx, alpha, localT, (ctx) => {
-        drawEyebrow(ctx, "Powered by", VIDEO_WIDTH / 2, 820);
+        drawEyebrow(ctx, "Powered by", layout, isLandscape ? 260 : 820);
 
+        const logoY = isLandscape ? 445 : 960;
         if (data.logoImage && data.logoImage.complete && data.logoImage.naturalWidth > 0) {
-          const targetW = 520;
+          const targetW = isLandscape ? 460 : 520;
           const ratio = data.logoImage.naturalHeight / data.logoImage.naturalWidth;
           const targetH = targetW * ratio;
           ctx.drawImage(
             data.logoImage,
-            VIDEO_WIDTH / 2 - targetW / 2,
-            960 - targetH / 2,
+            cx - targetW / 2,
+            logoY - targetH / 2,
             targetW,
             targetH,
           );
         } else {
-          setFont(ctx, 130, 900, FONT_DISPLAY);
+          setFont(ctx, isLandscape ? 116 : 130, 900, FONT_DISPLAY);
           ctx.fillStyle = COLOR_WHITE;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("My Impact", VIDEO_WIDTH / 2, 960);
+          ctx.fillText("My Impact", cx, logoY);
         }
 
-        setFont(ctx, 56, 800, FONT_DISPLAY);
+        setFont(ctx, isLandscape ? 48 : 56, 800, FONT_DISPLAY);
         ctx.fillStyle = COLOR_ORANGE;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(data.appUrl, VIDEO_WIDTH / 2, 1180);
+        ctx.fillText(data.appUrl, cx, isLandscape ? 635 : 1180);
 
         drawCaption(
           ctx,
-          `Track your impact in hours and pounds. Share your year.`,
-          VIDEO_WIDTH / 2,
-          1300,
-          860,
+          "Track your impact in hours and pounds. Share your year.",
+          layout,
+          isLandscape ? 730 : 1300,
         );
       });
     },
@@ -507,10 +612,11 @@ function buildTimeline(scenes: Scene[]): SceneTimeline {
 
 function paintFrame(
   ctx: CanvasRenderingContext2D,
+  layout: VideoLayout,
   timeline: SceneTimeline,
   t: number,
 ) {
-  drawBackground(ctx, t);
+  drawBackground(ctx, layout, t);
   for (let i = 0; i < timeline.scenes.length; i++) {
     const start = timeline.starts[i];
     const end = start + SCENE_DURATION;
@@ -531,7 +637,6 @@ async function ensureFontsReady() {
   const fonts = document.fonts;
   if (!fonts) return;
   try {
-    // Pre-load a few common sizes to nudge the browser
     await Promise.all([
       fonts.load("900 200px Outfit"),
       fonts.load("900 140px Fraunces"),
@@ -544,17 +649,119 @@ async function ensureFontsReady() {
   }
 }
 
-export async function buildRecapPoster(data: RecapVideoData): Promise<Blob> {
+interface PreparedAudio {
+  track: MediaStreamTrack;
+  start: () => void;
+  cleanup: () => void;
+}
+
+async function prepareAudioTrack(
+  musicUrl: string,
+  totalDuration: number,
+): Promise<PreparedAudio | null> {
+  if (typeof window === "undefined") return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  let audioCtx: AudioContext | null = null;
+  try {
+    const res = await fetch(musicUrl);
+    if (!res.ok) return null;
+    const arrayBuffer = await res.arrayBuffer();
+
+    audioCtx = new AudioCtx();
+    if (audioCtx.state === "suspended") {
+      try {
+        await audioCtx.resume();
+      } catch {
+        // Autoplay policy may block resume without user gesture
+      }
+    }
+    if (audioCtx.state !== "running") {
+      await audioCtx.close().catch(() => {});
+      return null;
+    }
+
+    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+    const destination = audioCtx.createMediaStreamDestination();
+    const gainNode = audioCtx.createGain();
+    const source = audioCtx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.loop = true;
+
+    source.connect(gainNode);
+    gainNode.connect(destination);
+
+    const track = destination.stream.getAudioTracks()[0];
+    if (!track) {
+      await audioCtx.close().catch(() => {});
+      return null;
+    }
+
+    let started = false;
+    const ctxRef = audioCtx;
+    return {
+      track,
+      start: () => {
+        if (started) return;
+        started = true;
+        const now = ctxRef.currentTime;
+        const fadeInEnd = now + 0.6;
+        const fadeOutStart = now + Math.max(0.8, totalDuration - 1.2);
+        const fadeOutEnd = now + totalDuration + 0.2;
+        gainNode.gain.setValueAtTime(0.001, now);
+        gainNode.gain.linearRampToValueAtTime(0.85, fadeInEnd);
+        gainNode.gain.setValueAtTime(0.85, fadeOutStart);
+        gainNode.gain.linearRampToValueAtTime(0.001, fadeOutEnd);
+        source.start(now);
+      },
+      cleanup: () => {
+        try {
+          if (started) source.stop();
+        } catch {
+          // ignore
+        }
+        try {
+          source.disconnect();
+          gainNode.disconnect();
+        } catch {
+          // ignore
+        }
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+        ctxRef.close().catch(() => {});
+      },
+    };
+  } catch (err) {
+    console.warn("Could not attach background music to recap video", err);
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+    }
+    return null;
+  }
+}
+
+export async function buildRecapPoster(
+  data: RecapVideoData,
+  options: RecapPosterOptions = {},
+): Promise<Blob> {
+  const format: RecapVideoFormat = options.format ?? "portrait";
+  const layout = getLayout(format);
   await ensureFontsReady();
 
   const canvas = document.createElement("canvas");
-  canvas.width = VIDEO_WIDTH;
-  canvas.height = VIDEO_HEIGHT;
+  canvas.width = layout.width;
+  canvas.height = layout.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not get 2D canvas context");
 
-  drawBackground(ctx, 0);
-  outroScene(data).paint(ctx, 1, 1);
+  drawBackground(ctx, layout, 0);
+  outroScene(data, layout).paint(ctx, 1, 1);
 
   return await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -572,45 +779,84 @@ export async function buildRecapVideo(
   data: RecapVideoData,
   options: RecapVideoOptions = {},
 ): Promise<RecapVideoResult> {
-  const mime = pickMimeType();
-  if (!mime) throw new Error("MediaRecorder not supported in this browser");
+  const format: RecapVideoFormat = options.format ?? "portrait";
+  const layout = getLayout(format);
 
   await ensureFontsReady();
 
-  const canvas = document.createElement("canvas");
-  canvas.width = VIDEO_WIDTH;
-  canvas.height = VIDEO_HEIGHT;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Could not get 2D canvas context");
+  const scenes = buildScenes(data, layout);
+  const timeline = buildTimeline(scenes);
 
-  const stream = canvas.captureStream(FPS);
-  const recorder = new MediaRecorder(stream, {
-    mimeType: mime.mimeType,
-    videoBitsPerSecond: 6_000_000,
-  });
+  const preparedAudio = options.musicUrl
+    ? await prepareAudioTrack(options.musicUrl, timeline.totalDuration)
+    : null;
+  const hasAudio = preparedAudio !== null;
+
+  const mime = pickMimeType(hasAudio) ?? pickMimeType(false);
+  if (!mime) {
+    preparedAudio?.cleanup();
+    throw new Error("MediaRecorder not supported in this browser");
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = layout.width;
+  canvas.height = layout.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    preparedAudio?.cleanup();
+    throw new Error("Could not get 2D canvas context");
+  }
+
+  const canvasStream = canvas.captureStream(FPS);
+  const stream = hasAudio
+    ? new MediaStream([...canvasStream.getVideoTracks(), preparedAudio.track])
+    : canvasStream;
+
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(stream, {
+      mimeType: mime.mimeType,
+      videoBitsPerSecond: 6_000_000,
+      ...(hasAudio ? { audioBitsPerSecond: 128_000 } : {}),
+    });
+  } catch (err) {
+    canvasStream.getTracks().forEach((t) => t.stop());
+    preparedAudio?.cleanup();
+    throw err;
+  }
 
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
   };
 
-  const scenes = buildScenes(data);
-  const timeline = buildTimeline(scenes);
-
   // Paint a first frame before starting the recorder to avoid a black flash
-  paintFrame(ctx, timeline, 0);
+  paintFrame(ctx, layout, timeline, 0);
 
   recorder.start();
+  preparedAudio?.start();
 
   const result = await new Promise<RecapVideoResult>((resolve, reject) => {
+    const stopAll = () => {
+      canvasStream.getTracks().forEach((t) => t.stop());
+      preparedAudio?.cleanup();
+    };
+
     recorder.onerror = (e: Event) => {
+      stopAll();
       const err = (e as ErrorEvent).error;
       reject(err instanceof Error ? err : new Error("MediaRecorder error"));
     };
     recorder.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
+      stopAll();
       const blob = new Blob(chunks, { type: mime.mimeType });
-      resolve({ blob, mimeType: mime.mimeType, extension: mime.extension });
+      resolve({
+        blob,
+        mimeType: mime.mimeType,
+        extension: mime.extension,
+        format,
+        hasAudio,
+      });
     };
 
     const startWall = performance.now();
@@ -620,7 +866,7 @@ export async function buildRecapVideo(
       if (stopped) return;
       const elapsed = (performance.now() - startWall) / 1000;
       const t = Math.min(elapsed, timeline.totalDuration);
-      paintFrame(ctx, timeline, t);
+      paintFrame(ctx, layout, timeline, t);
       const progress = Math.min(1, t / timeline.totalDuration);
       try {
         options.onProgress?.(progress);
@@ -634,6 +880,7 @@ export async function buildRecapVideo(
           try {
             recorder.stop();
           } catch (err) {
+            stopAll();
             reject(err);
           }
         }, 250);

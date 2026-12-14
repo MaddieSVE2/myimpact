@@ -1,7 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, ArrowRight, Download, Share2, X, Sparkles, Loader2, Coins, Clock, Film, RotateCcw } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Download,
+  Share2,
+  X,
+  Sparkles,
+  Loader2,
+  Coins,
+  Clock,
+  Film,
+  RotateCcw,
+  RectangleVertical,
+  RectangleHorizontal,
+  Music,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { useGetAnnualRecap, getGetAnnualRecapQueryKey } from "@workspace/api-client-react";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/hooks/use-toast";
@@ -17,8 +34,11 @@ import {
   buildRecapPoster,
   isVideoExportSupported,
   type RecapVideoData,
+  type RecapVideoFormat,
 } from "@/lib/recap-video";
 import { BASE } from "@/lib/api";
+
+const RECAP_MUSIC_URL = `${BASE}/audio/recap-theme.mp3`;
 
 
 async function loadLogoImage(): Promise<HTMLImageElement> {
@@ -181,13 +201,28 @@ export default function AnnualRecap() {
   const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [videoFormat, setVideoFormat] = useState<RecapVideoFormat>("portrait");
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
+  const [previewMuted, setPreviewMuted] = useState<boolean>(true);
   const videoSupported = useMemo(() => isVideoExportSupported(), []);
   const { toast } = useToast();
-  const lastVideoRef = useRef<{ blob: Blob; extension: string; posterBlob: Blob | null; year: number } | null>(null);
+  const lastVideoRef = useRef<{
+    blob: Blob;
+    extension: string;
+    posterBlob: Blob | null;
+    year: number;
+    format: RecapVideoFormat;
+    hasAudio: boolean;
+  } | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const videoUrlRef = useRef<string | null>(null);
   const [videoStale, setVideoStale] = useState(false);
-  const [generatedShowMoney, setGeneratedShowMoney] = useState<boolean | null>(null);
+  const [generatedConfig, setGeneratedConfig] = useState<{
+    showMoney: boolean;
+    format: RecapVideoFormat;
+    musicEnabled: boolean;
+    hasAudio: boolean;
+  } | null>(null);
 
   const { data: recap, isLoading, isError, refetch } = useGetAnnualRecap(yearFromQuery, {
     query: { enabled: isLoggedIn, queryKey: getGetAnnualRecapQueryKey(yearFromQuery) },
@@ -234,12 +269,15 @@ export default function AnnualRecap() {
     setLocation("/");
   };
 
-  // Mark video stale if money toggle changes after generation
+  // Mark video stale if money toggle, format, or music setting changes after generation
   useEffect(() => {
-    if (generatedShowMoney !== null && generatedShowMoney !== showMoney) {
-      setVideoStale(true);
-    }
-  }, [showMoney, generatedShowMoney]);
+    if (!generatedConfig) return;
+    const isStale =
+      generatedConfig.showMoney !== showMoney ||
+      generatedConfig.format !== videoFormat ||
+      generatedConfig.musicEnabled !== musicEnabled;
+    setVideoStale(isStale);
+  }, [showMoney, videoFormat, musicEnabled, generatedConfig]);
 
   // Auto-generate the video when reaching the share step
   const currentStepKind = steps[stepIndex]?.kind;
@@ -529,24 +567,101 @@ export default function AnnualRecap() {
         );
       }
       case "shareCard": {
+        const isLandscape = videoFormat === "landscape";
+        const previewHasAudio = !videoStale && !!generatedConfig?.hasAudio;
         return (
           <StepShell>
             <StepLabel>Share your year</StepLabel>
+
+            {/* Format & music controls */}
+            {videoSupported ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  marginBottom: 14,
+                }}
+              >
+                <div
+                  role="group"
+                  aria-label="Video shape"
+                  style={{
+                    display: "inline-flex",
+                    padding: 3,
+                    borderRadius: 999,
+                    background: "rgba(255,255,255,0.08)",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={() => setVideoFormat("portrait")}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full transition-colors disabled:opacity-50"
+                    style={{
+                      background: !isLandscape ? "#e8622a" : "transparent",
+                      color: !isLandscape ? "#ffffff" : "rgba(255,255,255,0.72)",
+                    }}
+                    aria-pressed={!isLandscape}
+                    data-testid="button-format-portrait"
+                  >
+                    <RectangleVertical size={13} /> Portrait (9:16)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={() => setVideoFormat("landscape")}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full transition-colors disabled:opacity-50"
+                    style={{
+                      background: isLandscape ? "#e8622a" : "transparent",
+                      color: isLandscape ? "#ffffff" : "rgba(255,255,255,0.72)",
+                    }}
+                    aria-pressed={isLandscape}
+                    data-testid="button-format-landscape"
+                  >
+                    <RectangleHorizontal size={13} /> LinkedIn (16:9)
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => setMusicEnabled((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors disabled:opacity-50"
+                  style={{
+                    background: musicEnabled ? "rgba(232,98,42,0.18)" : "rgba(255,255,255,0.08)",
+                    borderColor: musicEnabled ? "rgba(232,98,42,0.5)" : "rgba(255,255,255,0.14)",
+                    color: musicEnabled ? "#ffffff" : "rgba(255,255,255,0.68)",
+                  }}
+                  aria-pressed={musicEnabled}
+                  data-testid="button-toggle-music"
+                >
+                  {musicEnabled ? <Music size={13} /> : <VolumeX size={13} />}
+                  {musicEnabled ? "Music on" : "Music off"}
+                </button>
+              </div>
+            ) : null}
+
             <div
               style={{
-                width: "min(280px, 70vw)",
-                aspectRatio: "9 / 16",
-                borderRadius: 20,
+                width: isLandscape ? "min(480px, 88vw)" : "min(250px, 64vw)",
+                aspectRatio: isLandscape ? "16 / 9" : "9 / 16",
+                borderRadius: isLandscape ? 16 : 20,
                 background: "linear-gradient(160deg, #1a2e3a 0%, #243b4a 60%, rgba(232,98,42,0.4) 140%)",
                 border: "1px solid rgba(255,255,255,0.12)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                marginTop: 12,
+                marginTop: 4,
                 position: "relative",
                 overflow: "hidden",
+                transition: "width 0.25s ease, aspect-ratio 0.25s ease",
               }}
               data-testid="recap-video-preview"
+              data-format={videoFormat}
             >
               {videoUrl && !generating ? (
                 <>
@@ -554,7 +669,7 @@ export default function AnnualRecap() {
                     src={videoUrl}
                     autoPlay
                     loop
-                    muted
+                    muted={previewMuted}
                     playsInline
                     controls={false}
                     style={{
@@ -567,26 +682,49 @@ export default function AnnualRecap() {
                     }}
                     data-testid="video-recap-player"
                   />
+                  {previewHasAudio ? (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMuted((m) => !m)}
+                      aria-label={previewMuted ? "Unmute preview" : "Mute preview"}
+                      title={previewMuted ? "Unmute preview" : "Mute preview"}
+                      className="inline-flex items-center justify-center rounded-full text-white transition-colors"
+                      style={{
+                        position: "absolute",
+                        bottom: 10,
+                        right: 10,
+                        width: 34,
+                        height: 34,
+                        background: "rgba(26,46,58,0.78)",
+                        border: "1px solid rgba(255,255,255,0.22)",
+                        zIndex: 2,
+                      }}
+                      data-testid="button-preview-audio"
+                    >
+                      {previewMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                    </button>
+                  ) : null}
                   {videoStale ? (
                     <div
                       style={{
                         position: "absolute",
                         inset: 0,
-                        background: "rgba(26,46,58,0.72)",
+                        background: "rgba(26,46,58,0.78)",
                         display: "flex",
                         flexDirection: "column",
                         alignItems: "center",
                         justifyContent: "center",
                         textAlign: "center",
                         padding: 18,
+                        zIndex: 3,
                       }}
                     >
-                      <RotateCcw size={28} color="#e8622a" style={{ marginBottom: 10 }} />
+                      <RotateCcw size={26} color="#e8622a" style={{ marginBottom: 10 }} />
                       <p style={{ fontSize: 14, fontWeight: 700, color: "white", margin: 0 }}>
                         Preview is out of date
                       </p>
-                      <p style={{ fontSize: 12, color: "rgba(255,255,255,0.7)", margin: "6px 0 0", lineHeight: 1.4 }}>
-                        You changed the {showMoney ? "£ values" : "hours only"} preference. Regenerate to see the new version.
+                      <p style={{ fontSize: 12, color: "rgba(255,255,255,0.72)", margin: "6px 0 0", lineHeight: 1.4, maxWidth: 260 }}>
+                        You changed the video settings. Regenerate to render the {isLandscape ? "LinkedIn (16:9)" : "portrait (9:16)"} version{musicEnabled ? " with music" : " without music"}.
                       </p>
                     </div>
                   ) : null}
@@ -614,7 +752,9 @@ export default function AnnualRecap() {
                       {generating ? "Rendering your year…" : "Your year, ready to share"}
                     </p>
                     <p style={{ fontSize: 12, color: "rgba(255,255,255,0.6)", marginTop: 8, lineHeight: 1.4 }}>
-                      ~12s portrait video for Stories, WhatsApp & more
+                      {isLandscape
+                        ? "~12s widescreen video for LinkedIn and web"
+                        : "~12s portrait video for Stories, WhatsApp and more"}
                     </p>
                   </div>
                 </>
@@ -730,29 +870,50 @@ export default function AnnualRecap() {
       : `My ${recap!.year} on My Impact: ${formatNumber(recap!.totalHours)} hours given. ${origin}`;
   }
 
-  async function ensureVideo(force = false): Promise<{ blob: Blob; extension: string; posterBlob: Blob | null } | null> {
+  async function ensureVideo(force = false): Promise<{
+    blob: Blob;
+    extension: string;
+    posterBlob: Blob | null;
+    format: RecapVideoFormat;
+    hasAudio: boolean;
+  } | null> {
     if (!recap) return null;
     if (
       !force &&
       lastVideoRef.current &&
-      lastVideoRef.current.year === recap.year
+      lastVideoRef.current.year === recap.year &&
+      lastVideoRef.current.format === videoFormat &&
+      generatedConfig?.showMoney === showMoney &&
+      generatedConfig?.musicEnabled === musicEnabled
     ) {
       return lastVideoRef.current;
     }
+    const targetFormat = videoFormat;
+    const targetMusic = musicEnabled;
+    const targetShowMoney = showMoney;
     setGenerating(true);
     setProgress(0);
     try {
       const data = buildVideoData();
       const result = await buildRecapVideo(data, {
+        format: targetFormat,
+        musicUrl: targetMusic ? RECAP_MUSIC_URL : null,
         onProgress: (p) => setProgress(p),
       });
       let posterBlob: Blob | null = null;
       try {
-        posterBlob = await buildRecapPoster(data);
+        posterBlob = await buildRecapPoster(data, { format: targetFormat });
       } catch (err) {
         console.warn("Poster generation failed", err);
       }
-      lastVideoRef.current = { blob: result.blob, extension: result.extension, posterBlob, year: recap.year };
+      lastVideoRef.current = {
+        blob: result.blob,
+        extension: result.extension,
+        posterBlob,
+        year: recap.year,
+        format: result.format,
+        hasAudio: result.hasAudio,
+      };
       const newUrl = URL.createObjectURL(result.blob);
       const previousUrl = videoUrlRef.current;
       videoUrlRef.current = newUrl;
@@ -760,7 +921,12 @@ export default function AnnualRecap() {
       if (previousUrl) {
         try { URL.revokeObjectURL(previousUrl); } catch { /* noop */ }
       }
-      setGeneratedShowMoney(showMoney);
+      setGeneratedConfig({
+        showMoney: targetShowMoney,
+        format: targetFormat,
+        musicEnabled: targetMusic,
+        hasAudio: result.hasAudio,
+      });
       setVideoStale(false);
       return lastVideoRef.current;
     } catch (err) {
@@ -787,14 +953,19 @@ export default function AnnualRecap() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function buildFileBaseName(year: number | string, format: RecapVideoFormat): string {
+    return format === "landscape" ? `my-impact-${year}-linkedin` : `my-impact-${year}`;
+  }
+
   async function handleDownloadVideo() {
     const v = await ensureVideo();
     if (!v) return;
     const year = recap?.year ?? "recap";
-    downloadBlob(v.blob, `my-impact-${year}.${v.extension}`);
+    const baseName = buildFileBaseName(year, v.format);
+    downloadBlob(v.blob, `${baseName}.${v.extension}`);
     if (v.posterBlob) {
       setTimeout(() => {
-        downloadBlob(v.posterBlob!, `my-impact-${year}-poster.jpg`);
+        downloadBlob(v.posterBlob!, `${baseName}-poster.jpg`);
       }, 400);
     }
     toast({
@@ -809,11 +980,12 @@ export default function AnnualRecap() {
     const v = await ensureVideo();
     if (!v || !recap) return;
 
-    const fileName = `my-impact-${recap.year}.${v.extension}`;
+    const baseName = buildFileBaseName(recap.year, v.format);
+    const fileName = `${baseName}.${v.extension}`;
     const fileType = v.blob.type || (v.extension === "mp4" ? "video/mp4" : "video/webm");
     const videoFile = new File([v.blob], fileName, { type: fileType });
     const posterFile = v.posterBlob
-      ? new File([v.posterBlob], `my-impact-${recap.year}-poster.jpg`, { type: "image/jpeg" })
+      ? new File([v.posterBlob], `${baseName}-poster.jpg`, { type: "image/jpeg" })
       : null;
     const shareText = buildShareCaption();
     const title = `My ${recap.year} in impact`;

@@ -53,3 +53,10 @@ id = "t8TpipQk7VEyMYLJXcHNv"
 uri = "file://attached_assets/onepager/MyImpact_OnePager_Organisations.pdf"
 type = "pdf"
 title = "My Impact for Organisations — One-Pager (official brand)"
+
+[[outputs]]
+id = "wD_esoSmC9YeHJp5mHpYw"
+uri = "file://artifacts/my-impact/public/audio/recap-theme.mp3"
+type = "audio"
+title = "recap theme"
+description = "Generated music: Warm, uplifting, acoustic-electronic instrumental background music for a social impact year-in-review video. Gentle felt piano chords, soft acoustic guitar plucks, warm subtle synth …"
