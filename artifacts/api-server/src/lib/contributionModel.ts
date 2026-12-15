@@ -365,6 +365,9 @@ function parseOrgRecordId(resultJson: unknown): number | null {
  *    pointing to an in-set org submission)
  *  - legacy unlinked personal copies (`source` user/retrospective, no `submittedToOrgId`)
  *    matching an in-set `member-submitted` org row on (userId, entryDate, activitiesJson).
+ *    "Review & share" copies never take part in this match: they already name their
+ *    original, so matching them too would mark the report AND its copy as duplicates
+ *    and take the contribution out of the totals altogether.
  *
  * Returns a Set of duplicate record references (object identity) so callers
  * can both subtract their totals in reconciliation and exclude them from
@@ -382,6 +385,7 @@ export function findDuplicateShareOrTwinRecords<T extends ReconcilableRecord>(
     if (
       r.source === "member-submitted" &&
       r.submittedToOrgId != null &&
+      r.sourceReportId == null &&
       typeof r.id === "number" &&
       r.activitiesJson !== undefined
     ) {
