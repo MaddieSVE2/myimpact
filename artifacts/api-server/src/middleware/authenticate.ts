@@ -6,6 +6,8 @@ import { Sentry, isSentryEnabled } from "../lib/sentry.js";
 
 export interface AuthenticatedRequest extends Request<Record<string, string>> {
   user?: { id: string; email: string };
+  /** The organisation a super user is looking at (lib/viewAsOrg.ts). */
+  viewedOrgId?: string;
 }
 
 function tagSentryUser(userId: string | null) {

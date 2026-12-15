@@ -3,6 +3,7 @@ import { db, organisationsTable, orgMembersTable } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import type { AuthenticatedRequest } from "../middleware/authenticate.js";
 import { REVOKED_ORG_MESSAGE } from "./orgSharing.js";
+import { viewedMembership } from "./viewAsOrg.js";
 
 /**
  * The signed-in user's active membership when they manage an organisation
@@ -11,7 +12,7 @@ import { REVOKED_ORG_MESSAGE } from "./orgSharing.js";
  */
 export async function requireOrgManager(req: AuthenticatedRequest, res: Response) {
   const userId = req.user!.id;
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: and(eq(orgMembersTable.userId, userId), eq(orgMembersTable.status, "active")),
   });
   if (!membership) {

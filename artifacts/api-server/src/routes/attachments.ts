@@ -8,6 +8,7 @@ import {
 } from "@workspace/db";
 import { and, eq, sum, desc, sql } from "drizzle-orm";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import {
   generateAttachmentKey,
   getUploadURL,
@@ -704,10 +705,13 @@ router.get("/list", authenticate, async (req: AuthenticatedRequest, res) => {
  *   • the record is one a consenting member shares automatically with an
  *     organisation the user actively manages (consented logging): the same
  *     records that organisation's activities feed shows.
+ * `viewedOrgId` is the organisation a super user is looking at: they may see
+ * what its managers can.
  */
 export async function loadViewableAttachment(
   userId: string,
   id: number,
+  viewedOrgId?: string,
 ): Promise<typeof attachmentsTable.$inferSelect | null> {
   const [row] = await db
     .select()
@@ -724,6 +728,7 @@ export async function loadViewableAttachment(
       .where(eq(impactRecordsTable.id, row.recordId))
       .limit(1);
     if (record?.submittedToOrgId != null) {
+      if (record.submittedToOrgId === viewedOrgId) return row;
       const [membership] = await db
         .select({ orgId: orgMembersTable.orgId })
         .from(orgMembersTable)
@@ -736,7 +741,7 @@ export async function loadViewableAttachment(
       if (membership) return row;
     }
 
-    const managed = await db
+    const managed = viewedOrgId ? [{ orgId: viewedOrgId }] : await db
       .select({ orgId: orgMembersTable.orgId })
       .from(orgMembersTable)
       .where(and(
@@ -772,7 +777,7 @@ router.get("/:id/file", authenticate, async (req: AuthenticatedRequest, res) => 
     res.status(400).json({ error: "Invalid id" });
     return;
   }
-  const row = await loadViewableAttachment(userId, id);
+  const row = await loadViewableAttachment(userId, id, viewedMembership(req)?.orgId);
   if (!row) {
     res.status(404).json({ error: "Not found" });
     return;
@@ -803,7 +808,7 @@ router.get("/:id/signed-url", authenticate, async (req: AuthenticatedRequest, re
     res.status(400).json({ error: "Invalid id" });
     return;
   }
-  const row = await loadViewableAttachment(userId, id);
+  const row = await loadViewableAttachment(userId, id, viewedMembership(req)?.orgId);
   if (!row) {
     res.status(404).json({ error: "Not found" });
     return;
