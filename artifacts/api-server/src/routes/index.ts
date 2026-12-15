@@ -25,6 +25,7 @@ import adminOrgMigrationRouter from "./admin-org-migration";
 import adminEmailLogRouter from "./admin-email-log";
 import adminRevalueRouter from "./admin-revalue";
 import adminCustomValuesRouter from "./admin-custom-values";
+import adminViewOrgRouter from "./admin-view-org";
 import contactRouter from "./contact";
 import feedbackRouter from "./feedback";
 import inviteRouter from "./invite";
@@ -37,8 +38,12 @@ import analyticsRouter from "./analytics";
 import testOnlyRouter from "./test-only";
 import pushRouter from "./push";
 import scheduledJobsRouter from "./scheduled-jobs";
+import { viewAsOrgGuard } from "../lib/viewAsOrg.js";
 
 const router: IRouter = Router();
+
+// First, so nothing can be changed while a super user views an organisation.
+router.use(viewAsOrgGuard);
 
 router.use(healthRouter);
 router.use("/auth", authRouter);
@@ -65,6 +70,7 @@ router.use("/admin", adminOrgMigrationRouter);
 router.use("/admin", adminEmailLogRouter);
 router.use("/admin", adminRevalueRouter);
 router.use("/admin", adminCustomValuesRouter);
+router.use("/admin", adminViewOrgRouter);
 router.use("/contact", contactRouter);
 router.use("/feedback", feedbackRouter);
 router.use("/user/invite", inviteRouter);

@@ -27,6 +27,7 @@ import { Footer } from "@/components/layout/Footer";
 import { Navbar } from "@/components/layout/Navbar";
 import { OrgMemberSubNav } from "@/components/layout/OrgMemberSubNav";
 import { Sidekick } from "@/components/Sidekick";
+import { ViewingOrgBanner } from "@/components/ViewingOrgBanner";
 import { MilestoneUnlockNotice } from "@/components/MilestoneFireworks";
 
 const NOINDEX_PATH_PREFIXES = [
@@ -352,6 +353,7 @@ function AppRouter() {
       <div className="flex flex-row flex-1 lg:min-h-0">
         {/* ── Main content column: scrolls independently on desktop ── */}
         <div id={CONTENT_SCROLL_ID} className="flex flex-col flex-grow min-w-0 lg:overflow-y-auto">
+          <ViewingOrgBanner />
           <OrgMemberSubNav />
           <GuestBanner />
           {/* The footer waits with the page: outside this boundary it showed

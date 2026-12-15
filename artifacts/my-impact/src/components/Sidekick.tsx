@@ -52,6 +52,7 @@ function useMyOrgMembership(enabled: boolean) {
       summaryYearStart?: string;
       dataSharingMode?: string;
       aiSidekickEnabled?: boolean;
+      viewOnly?: boolean;
     } | null;
   }>({
     queryKey: ["my-org"],
@@ -1736,6 +1737,9 @@ export function Sidekick() {
       )}
     </>
   );
+
+  // A super user looking inside an organisation can't send anything.
+  if (orgData?.org?.viewOnly) return null;
 
   if (aiDisabledByOrg) {
     return <AiDisabledByOrgRail userId={user?.id ?? null} />;

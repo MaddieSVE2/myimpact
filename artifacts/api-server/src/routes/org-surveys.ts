@@ -13,6 +13,7 @@ import { and, eq, isNull, desc, asc, inArray, sql } from "drizzle-orm";
 import { beforeCursor, encodeCursor, readPage } from "../lib/feedPage.js";
 import { randomUUID } from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import { getOrgSharingContext, REVOKED_ORG_MESSAGE } from "../lib/orgSharing.js";
 import { AUDIENCE_ERROR, activeGroupIdsFor, parseAudience } from "../lib/orgGroups.js";
 
@@ -131,7 +132,7 @@ export function surveyIsFor(groups: SurveyGroup[] | undefined, myGroupIds: strin
 
 async function requireMembership(req: AuthenticatedRequest, res: Response) {
   const userId = req.user!.id;
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: and(eq(orgMembersTable.userId, userId), eq(orgMembersTable.status, "active")),
   });
   if (!membership) {

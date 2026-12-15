@@ -4,6 +4,7 @@ import { db, organisationsTable, orgMembersTable, orgSubscriptionsTable } from "
 import { eq } from "drizzle-orm";
 import type Stripe from "stripe";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import {
   getStripeClient,
   isStripeConfigured,
@@ -58,7 +59,7 @@ type ManagerOrgResult =
 
 async function getManagerOrg(req: AuthenticatedRequest): Promise<ManagerOrgResult> {
   const userId = req.user!.id;
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: eq(orgMembersTable.userId, userId),
   });
   if (!membership) return { error: { status: 404, message: "You are not a member of any organisation." } as const };

@@ -32,6 +32,7 @@ Assumptions:
 
 - **Browser to API**: every request from the React app or any third-party site crosses into the Express API. The browser is untrusted, and all authn/authz decisions must be made server-side.
 - **Unauthenticated to authenticated user boundary**: public routes such as login, suggestions, contact, public profiles, and some AI-powered flows must not gain access to private data or authenticated actions.
+- **Super user to organisation boundary**: one account (`SUPER_USER_EMAILS`, `artifacts/api-server/src/lib/viewAsOrg.ts`) can look inside any live organisation as its managers see it, without being a member. The view is a signed, 8-hour cookie tied to that account. Every change MUST be refused while it is open, it MUST NOT reach anything a manager can't see, and each start and stop is recorded in `user_audit_log`.
 - **Authenticated user to admin boundary**: admin routes under `/api/admin` rely on stronger authorization than ordinary signed-in users.
 - **Individual user to organisation boundary**: organisation stats and reports aggregate data from multiple members; membership and invite flows must prevent cross-org access or arbitrary joining.
 - **Private data to public-profile boundary**: selected subsets of a user’s data may become public only when the user explicitly enables this and only according to chosen visibility flags.

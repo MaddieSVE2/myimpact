@@ -17,6 +17,7 @@ import { readPage, beforeCursor, encodeCursor, FeedPageError } from "../lib/feed
 import { randomUUID } from "crypto";
 import crypto from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import { getUncachableResendClient } from "../lib/resend.js";
 import { isDeactivatedFrom } from "../lib/orgDeactivation.js";
 import { AUDIENCE_ERROR, activeGroupIdsFor, activeMembersOfGroups, parseAudience } from "../lib/orgGroups.js";
@@ -347,7 +348,7 @@ router.post("/", authenticate, async (req: AuthenticatedRequest, res) => {
 router.get("/org", authenticate, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.user!.id;
-    const membership = await db.query.orgMembersTable.findFirst({
+    const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
       where: and(eq(orgMembersTable.userId, userId), eq(orgMembersTable.status, "active")),
     });
     if (!membership) { res.status(404).json({ error: "You are not a member of any organisation." }); return; }
@@ -439,7 +440,9 @@ router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
     const userId = req.user!.id;
     const page = readPage(req.query);
 
-    const participantRows = await db
+    // A super user looking at an organisation gets its challenges, not their own.
+    const viewed = viewedMembership(req);
+    const participantRows = viewed ? [] : await db
       .select({ challengeId: challengeParticipantsTable.challengeId })
       .from(challengeParticipantsTable)
       .where(eq(challengeParticipantsTable.userId, userId));
@@ -449,7 +452,9 @@ router.get("/mine", authenticate, async (req: AuthenticatedRequest, res) => {
     const ownedRows = await db
       .select({ id: challengesTable.id })
       .from(challengesTable)
-      .where(eq(challengesTable.ownerId, userId));
+      .where(viewed
+        ? and(eq(challengesTable.scope, "org"), eq(challengesTable.orgId, viewed.orgId))
+        : eq(challengesTable.ownerId, userId));
     for (const o of ownedRows) {
       if (!myChallengeIds.includes(o.id)) myChallengeIds.push(o.id);
     }
@@ -571,7 +576,9 @@ router.get("/:id", authenticate, async (req: AuthenticatedRequest, res) => {
     const participantIds = participantRows.map((r) => r.userId);
     const isParticipant = participantIds.includes(userId);
 
-    let canView = (isParticipant || challenge.ownerId === userId) && !(await deactivatedFromChallengeOrg(challenge, userId));
+    const viewed = viewedMembership(req);
+    let canView = (!!viewed && challenge.scope === "org" && challenge.orgId === viewed.orgId)
+      || (isParticipant || challenge.ownerId === userId) && !(await deactivatedFromChallengeOrg(challenge, userId));
     if (!canView && challenge.scope === "org" && challenge.orgId) {
       const membership = await db.query.orgMembersTable.findFirst({
         where: and(

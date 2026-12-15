@@ -8,6 +8,7 @@ import { logoBlock } from "../lib/onboardingEmails.js";
 import { isProviderConfigured, type SsoProvider } from "../lib/oidc.js";
 import { trackServerEvent } from "../lib/analytics.js";
 import { recordAuditEvent } from "../lib/auditLog.js";
+import { endOrgView } from "../lib/viewAsOrg.js";
 
 const router: IRouter = Router();
 
@@ -927,6 +928,7 @@ router.get("/unsubscribe", async (req, res) => {
 });
 
 router.post("/logout", (_req, res) => {
+  endOrgView(res);
   res.clearCookie("mi_session", { path: "/", secure: true, sameSite: "lax" });
   res.json({ ok: true });
 });
