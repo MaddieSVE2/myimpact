@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { BASE } from "@/lib/api";
+import { Eye } from "lucide-react";
+import { BASE, apiJson } from "@/lib/api";
+import { startOrgView } from "@/lib/view-as-org";
 
 
 const SECTION_LABELS: Record<string, string> = {
@@ -263,6 +265,8 @@ export default function AdminOrganisations() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  // Only a super user is offered "View as organisation"; the server decides.
+  const [canView, setCanView] = useState(false);
 
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
@@ -287,6 +291,20 @@ export default function AdminOrganisations() {
       .catch(err => setError(err.message ?? "Failed to load organisations"))
       .finally(() => setFetching(false));
   }, []);
+
+  useEffect(() => {
+    apiJson<{ allowed: boolean }>("/api/admin/view-org").then(d => setCanView(d.allowed)).catch(() => setCanView(false));
+  }, []);
+
+  async function viewOrg(org: AdminOrg) {
+    setBusy(org.id + "-view");
+    try {
+      await startOrgView(org.id);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not open this organisation");
+      setBusy(null);
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -660,10 +678,11 @@ export default function AdminOrganisations() {
         <div className="flex flex-col gap-3">
           {orgs.map(org => (
             <div key={org.id} className={`rounded-xl border shadow-sm overflow-hidden ${org.revokedAt ? "border-destructive/30 bg-destructive/5" : "border-border bg-background"}`} data-testid={`admin-org-${org.id}`}>
+              <div className="flex items-center">
               <button
                 type="button"
                 onClick={() => setExpandedId(id => (id === org.id ? null : org.id))}
-                className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left"
+                className="min-w-0 flex-1 flex items-center justify-between gap-4 px-5 py-4 text-left"
               >
                 <div className="min-w-0">
                   <span className="font-semibold text-foreground truncate block">{org.name}</span>
@@ -679,6 +698,20 @@ export default function AdminOrganisations() {
                   <ModeBadge mode={org.dataSharingMode} />
                 </div>
               </button>
+              {canView && !org.revokedAt && (
+                <button
+                  type="button"
+                  onClick={() => void viewOrg(org)}
+                  disabled={busy === org.id + "-view"}
+                  aria-label={`View ${org.name} as its managers see it`}
+                  className="mr-5 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-secondary transition-colors disabled:opacity-50"
+                  data-testid={`button-view-org-${org.id}`}
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  {busy === org.id + "-view" ? "Opening…" : "View"}
+                </button>
+              )}
+              </div>
               {expandedId === org.id && (
                 <div className="px-5 pb-4 border-t border-border pt-4">
                   <div className="mb-4">

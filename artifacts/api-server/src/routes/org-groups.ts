@@ -13,6 +13,7 @@ import {
 } from "@workspace/db";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import {
   GROUP_DESCRIPTION_MAX,
   addToGroup,
@@ -45,8 +46,9 @@ interface Membership {
   role: string;
 }
 
-async function activeMembership(userId: string): Promise<Membership | null> {
-  const m = await db.query.orgMembersTable.findFirst({
+async function activeMembership(req: AuthenticatedRequest): Promise<Membership | null> {
+  const userId = req.user!.id;
+  const m = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: and(eq(orgMembersTable.userId, userId), eq(orgMembersTable.status, "active")),
     columns: { orgId: true, role: true },
   });
@@ -96,7 +98,7 @@ const NAME_TAKEN = "There is already a group with that name.";
 // ---------------------------------------------------------------------------
 
 router.get("/groups", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (!me) {
     res.status(404).json({ error: "You are not a member of an organisation." });
     return;
@@ -125,7 +127,7 @@ router.get("/groups", authenticate, async (req: AuthenticatedRequest, res) => {
 });
 
 router.post("/groups", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (me?.role !== "manager") {
     res.status(403).json({ error: "Only organisation managers can create groups." });
     return;
@@ -154,7 +156,7 @@ router.post("/groups", authenticate, async (req: AuthenticatedRequest, res) => {
 });
 
 router.patch("/groups/:groupId", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (me?.role !== "manager") {
     res.status(403).json({ error: "Only organisation managers can change groups." });
     return;
@@ -203,7 +205,7 @@ router.patch("/groups/:groupId", authenticate, async (req: AuthenticatedRequest,
 // Every active group membership in the organisation, for the Members list
 // in Settings (managers only).
 router.get("/groups/memberships", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (me?.role !== "manager") {
     res.status(403).json({ error: "Only organisation managers can see group memberships." });
     return;
@@ -290,7 +292,7 @@ const importLimiter = createRateLimiter({
  * who aren't active members yet, and invites the rest.
  */
 router.post("/groups/import", authenticate, importLimiter, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (me?.role !== "manager") {
     res.status(403).json({ error: "Only organisation managers can add people to groups." });
     return;
@@ -362,7 +364,7 @@ router.post("/groups/import", authenticate, importLimiter, async (req: Authentic
 });
 
 router.get("/groups/:groupId/members", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   const group = me ? await groupInOrg(String(req.params.groupId), me.orgId) : null;
   if (!me || !group) {
     res.status(404).json({ error: "Group not found." });
@@ -400,7 +402,7 @@ router.get("/groups/:groupId/members", authenticate, async (req: AuthenticatedRe
 });
 
 router.post("/groups/:groupId/members", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (me?.role !== "manager") {
     res.status(403).json({ error: "Only organisation managers can add people to groups." });
     return;
@@ -446,7 +448,7 @@ router.post("/groups/:groupId/members", authenticate, async (req: AuthenticatedR
 });
 
 router.patch("/groups/:groupId/members/:userId", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (me?.role !== "manager") {
     res.status(403).json({ error: "Only organisation managers can change group roles." });
     return;
@@ -475,7 +477,7 @@ router.patch("/groups/:groupId/members/:userId", authenticate, async (req: Authe
 });
 
 router.delete("/groups/:groupId/members/:userId", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (me?.role !== "manager") {
     res.status(403).json({ error: "Only organisation managers can remove people from groups." });
     return;
@@ -497,7 +499,7 @@ router.delete("/groups/:groupId/members/:userId", authenticate, async (req: Auth
 // ---------------------------------------------------------------------------
 
 router.get("/my/groups", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   if (!me) {
     res.json({ groups: [] });
     return;
@@ -520,7 +522,7 @@ router.get("/my/groups", authenticate, async (req: AuthenticatedRequest, res) =>
 });
 
 router.post("/my/groups/:groupId/join", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   const group = me ? await groupInOrg(String(req.params.groupId), me.orgId) : null;
   if (!me || !group || group.archivedAt) {
     res.status(404).json({ error: "Group not found." });
@@ -532,7 +534,7 @@ router.post("/my/groups/:groupId/join", authenticate, async (req: AuthenticatedR
 });
 
 router.post("/my/groups/:groupId/leave", authenticate, async (req: AuthenticatedRequest, res) => {
-  const me = await activeMembership(req.user!.id);
+  const me = await activeMembership(req);
   const group = me ? await groupInOrg(String(req.params.groupId), me.orgId) : null;
   if (!me || !group) {
     res.status(404).json({ error: "Group not found." });

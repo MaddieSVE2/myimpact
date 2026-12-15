@@ -20,7 +20,7 @@ import { apiJson } from "@/lib/api";
 
 
 function useMyOrgMembership(enabled: boolean) {
-  return useQuery<{ org: { id: string; name: string; type: string; role?: string; aiSidekickEnabled?: boolean; fullTierEnabled?: boolean } | null }>({
+  return useQuery<{ org: { id: string; name: string; type: string; role?: string; aiSidekickEnabled?: boolean; fullTierEnabled?: boolean; viewOnly?: boolean } | null }>({
     queryKey: ["my-org"],
     enabled,
     queryFn: async () => {
@@ -555,7 +555,7 @@ export function Navbar() {
             {/* Sidekick icon, mobile only. Hidden when an org manager has
                 turned off AI features for the organisation. In that case the
                 mobile dropdown shows a one-line dismissible explanation. */}
-            {!aiDisabledByOrg && (
+            {!aiDisabledByOrg && !orgData?.org?.viewOnly && (
               <button
                 className="lg:hidden p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center"
                 style={{ color: "rgba(255,255,255,0.7)" }}

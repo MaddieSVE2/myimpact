@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import { and, eq, isNull, desc, inArray, gte, lte } from "drizzle-orm";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import { resolveScaleLabels, surveyGroups, surveyIsFor } from "./org-surveys.js";
 import { activeGroupIdsFor } from "../lib/orgGroups.js";
 import { challengeProgress } from "../lib/challengeProgress.js";
@@ -31,6 +32,11 @@ function currentWindowKey(schedule: Schedule, now: Date = new Date()): string {
 // per-member contribution and group progress. The client filters out items
 // it has dismissed or snoozed locally.
 router.get("/prompts", authenticate, async (req: AuthenticatedRequest, res) => {
+  // Prompts are for members to act on; someone only looking has none.
+  if (viewedMembership(req)) {
+    res.json({ surveys: [], challenges: [], inOrg: true });
+    return;
+  }
   const userId = req.user!.id;
 
   const membership = await db.query.orgMembersTable.findFirst({

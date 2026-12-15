@@ -54,8 +54,13 @@ export function decideScope(
   return { ok: true, scope: { orgId: who.orgId, isManager: false, groupIds: [groupId], ungroupedOnly: false } };
 }
 
-export async function resolveReportScope(userId: string, requested: unknown): Promise<ScopeResult> {
-  const membership = await db.query.orgMembersTable.findFirst({
+/** `viewed`: the organisation a super user is looking at, if any (viewedMembership). */
+export async function resolveReportScope(
+  userId: string,
+  requested: unknown,
+  viewed?: { orgId: string; role: string; status: string } | null,
+): Promise<ScopeResult> {
+  const membership = viewed ?? await db.query.orgMembersTable.findFirst({
     where: eq(orgMembersTable.userId, userId),
     columns: { orgId: true, role: true, status: true },
   });

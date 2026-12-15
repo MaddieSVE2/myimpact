@@ -19,6 +19,7 @@ import { computeMatchesForRecords, type RecordForMatch } from "../lib/orgMatch.j
 import { enqueueOrgEvent } from "../lib/webhookDispatcher.js";
 import { trackServerEvent } from "../lib/analytics.js";
 import { recordAuditEvent } from "../lib/auditLog.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import {
   deleteAttachmentsForRecord,
   deleteAllAttachmentsForUser,
@@ -1357,7 +1358,7 @@ router.get("/org-stats", authenticate, async (req: AuthenticatedRequest, res) =>
     const userId = req.user!.id;
 
     // Managers see the organisation or one group; leads only their groups.
-    const scoped = await resolveReportScope(userId, req.query.groupId);
+    const scoped = await resolveReportScope(userId, req.query.groupId, viewedMembership(req));
     if (!scoped.ok) {
       res.status(scoped.status).json({ error: scoped.error });
       return;

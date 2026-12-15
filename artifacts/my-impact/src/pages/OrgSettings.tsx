@@ -32,7 +32,7 @@ interface SroiCostBreakdown {
   support: number | null;
   admin: number | null;
 }
-interface MyOrgResponse { org: { id: string; name: string; type: string; role: string; membershipStatus?: string; aiSidekickEnabled: boolean; challengeLeaderboardEnabled: boolean; autoVerifyActivities?: boolean; autoApproveMembers?: boolean; evidencePolicy?: string; sroiCostPerVolunteer: number | null; sroiCostBreakdown?: SroiCostBreakdown; branding?: OrgBranding; allowedDomain?: string | null } | null }
+interface MyOrgResponse { org: { id: string; name: string; type: string; role: string; membershipStatus?: string; aiSidekickEnabled: boolean; challengeLeaderboardEnabled: boolean; autoVerifyActivities?: boolean; autoApproveMembers?: boolean; evidencePolicy?: string; sroiCostPerVolunteer: number | null; sroiCostBreakdown?: SroiCostBreakdown; branding?: OrgBranding; allowedDomain?: string | null; viewOnly?: boolean } | null }
 
 const DEFAULT_SROI_COST_PER_VOLUNTEER = 475;
 
@@ -2025,7 +2025,7 @@ export default function OrgSettings() {
         {active === "profile"   && <ProfileTab org={{ ...orgData.org, sroiCostPerVolunteer: orgData.org.sroiCostPerVolunteer ?? null, sroiCostBreakdown: orgData.org.sroiCostBreakdown }} isDemoOrg={isDemoOrg} />}
       </motion.div>
 
-      {!isDemoOrg && (
+      {!isDemoOrg && !orgData.org.viewOnly && (
         <LeaveOrganisationCard
           orgName={orgData.org.name}
           isSoleManager={orgData.org.role === "manager" && ((orgData.org as { activeManagerCount?: number }).activeManagerCount ?? 0) <= 1}

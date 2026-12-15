@@ -8,6 +8,7 @@ import { eligibleRecordsCondition, pendingRecordsCondition } from "../lib/pendin
 import { randomUUID, randomBytes } from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
 import { requireOrgManager } from "../lib/orgManager.js";
+import { endOrgView, viewedMembership } from "../lib/viewAsOrg.js";
 import { customLinesFromResult } from "../lib/customLines.js";
 import { memberArea } from "../lib/profileLocation.js";
 import { getUncachableResendClient } from "../lib/resend.js";
@@ -494,8 +495,9 @@ router.post("/join", authenticate, async (req: AuthenticatedRequest, res) => {
 
 router.get("/my", authenticate, async (req: AuthenticatedRequest, res) => {
   const userId = req.user!.id;
+  const viewing = !!viewedMembership(req);
 
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: eq(orgMembersTable.userId, userId),
   });
 
@@ -509,6 +511,8 @@ router.get("/my", authenticate, async (req: AuthenticatedRequest, res) => {
   });
 
   if (!org) {
+    // The organisation being viewed has been deleted: don't leave the view stuck open.
+    if (viewing) endOrgView(res);
     res.json({ org: null });
     return;
   }
@@ -581,7 +585,9 @@ router.get("/my", authenticate, async (req: AuthenticatedRequest, res) => {
       allowedDomains: parseAllowedDomains(org.allowedDomain),
       dataSharingMode: org.dataSharingMode ?? "explicit_submission",
       dashboardSections: normalizeDashboardSections(org.dashboardSections),
-      fullTierEnabled: org.fullTierEnabled ?? false,
+      // A super user gets every page, whichever tier the organisation is on.
+      fullTierEnabled: viewing || (org.fullTierEnabled ?? false),
+      ...(viewing ? { viewOnly: true } : {}),
       revoked: !!org.revokedAt,
       branding: {
         logoUrl,
@@ -655,6 +661,8 @@ router.post("/leave", authenticate, async (req: AuthenticatedRequest, res) => {
 
 // View my consent for my current org.
 router.get("/my/consent", authenticate, async (req: AuthenticatedRequest, res) => {
+  // Someone only looking has no consent of their own here.
+  if (viewedMembership(req)) { res.json({ consent: null }); return; }
   const userId = req.user!.id;
   const membership = await db.query.orgMembersTable.findFirst({ where: eq(orgMembersTable.userId, userId) });
   if (!membership) { res.json({ consent: null }); return; }
@@ -1173,7 +1181,7 @@ router.patch("/my/settings", authenticate, async (req: AuthenticatedRequest, res
 router.get("/my-join-link", authenticate, async (req: AuthenticatedRequest, res) => {
   const userId = req.user!.id;
 
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: eq(orgMembersTable.userId, userId),
   });
 
@@ -1299,7 +1307,7 @@ router.get("/report-pdf", authenticate, async (req: AuthenticatedRequest, res) =
     const userId = req.user!.id;
 
     // Managers see the organisation or one group; leads only their groups.
-    const scoped = await resolveReportScope(userId, req.query.groupId);
+    const scoped = await resolveReportScope(userId, req.query.groupId, viewedMembership(req));
     if (!scoped.ok) {
       res.status(scoped.status).json({ error: scoped.error });
       return;
@@ -1462,7 +1470,7 @@ router.get("/stats/monthly", authenticate, async (req: AuthenticatedRequest, res
     const userId = req.user!.id;
 
     // Managers see the organisation or one group; leads only their groups.
-    const scoped = await resolveReportScope(userId, req.query.groupId);
+    const scoped = await resolveReportScope(userId, req.query.groupId, viewedMembership(req));
     if (!scoped.ok) {
       res.status(scoped.status).json({ error: scoped.error });
       return;
@@ -1578,8 +1586,9 @@ type RequireManagerResult =
   | { error: { status: number; message: string }; membership?: never }
   | { error?: never; membership: typeof orgMembersTable.$inferSelect };
 
-async function requireManager(userId: string): Promise<RequireManagerResult> {
-  const membership = await db.query.orgMembersTable.findFirst({
+async function requireManager(req: AuthenticatedRequest): Promise<RequireManagerResult> {
+  const userId = req.user!.id;
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: eq(orgMembersTable.userId, userId),
   });
   if (!membership) return { error: { status: 404, message: "You are not a member of any organisation." } as const };
@@ -1588,8 +1597,7 @@ async function requireManager(userId: string): Promise<RequireManagerResult> {
 }
 
 router.get("/share-links", authenticate, async (req: AuthenticatedRequest, res) => {
-  const userId = req.user!.id;
-  const result = await requireManager(userId);
+  const result = await requireManager(req);
   if (result.error) {
     res.status(result.error.status).json({ error: result.error.message });
     return;
@@ -1617,7 +1625,7 @@ router.get("/share-links", authenticate, async (req: AuthenticatedRequest, res) 
 
 router.post("/share-links", authenticate, shareLinkCreateRateLimit, async (req: AuthenticatedRequest, res) => {
   const userId = req.user!.id;
-  const result = await requireManager(userId);
+  const result = await requireManager(req);
   if (result.error) {
     res.status(result.error.status).json({ error: result.error.message });
     return;
@@ -1705,8 +1713,7 @@ router.post("/share-links", authenticate, shareLinkCreateRateLimit, async (req: 
 });
 
 router.post("/share-links/:id/revoke", authenticate, async (req: AuthenticatedRequest, res) => {
-  const userId = req.user!.id;
-  const result = await requireManager(userId);
+  const result = await requireManager(req);
   if (result.error) {
     res.status(result.error.status).json({ error: result.error.message });
     return;
@@ -1738,7 +1745,7 @@ router.get("/stats/regions", authenticate, async (req: AuthenticatedRequest, res
     const userId = req.user!.id;
 
     // Managers see the organisation or one group; leads only their groups.
-    const scoped = await resolveReportScope(userId, req.query.groupId);
+    const scoped = await resolveReportScope(userId, req.query.groupId, viewedMembership(req));
     if (!scoped.ok) {
       res.status(scoped.status).json({ error: scoped.error });
       return;
@@ -1841,7 +1848,7 @@ router.get("/stats/breakdown", authenticate, async (req: AuthenticatedRequest, r
     const userId = req.user!.id;
 
     // Managers see the organisation or one group; leads only their groups.
-    const scoped = await resolveReportScope(userId, req.query.groupId);
+    const scoped = await resolveReportScope(userId, req.query.groupId, viewedMembership(req));
     if (!scoped.ok) {
       res.status(scoped.status).json({ error: scoped.error });
       return;
@@ -1937,7 +1944,7 @@ router.get("/stats/breakdown", authenticate, async (req: AuthenticatedRequest, r
 
 router.get("/my/members", authenticate, async (req: AuthenticatedRequest, res) => {
   const userId = req.user!.id;
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: eq(orgMembersTable.userId, userId),
   });
   if (!membership) { res.status(404).json({ error: "You are not a member of any organisation." }); return; }
@@ -2210,7 +2217,7 @@ router.post("/my/members/:userId/role", authenticate, async (req: AuthenticatedR
 // ---------------------------------------------------------------------------
 
 async function requireManagerMembership(req: AuthenticatedRequest, res: import("express").Response) {
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: and(eq(orgMembersTable.userId, req.user!.id), eq(orgMembersTable.status, "active")),
   });
   if (!membership) {
@@ -4081,7 +4088,7 @@ router.patch("/member-submissions/:recordId", authenticate, async (req: Authenti
 router.get("/activities", authenticate, async (req: AuthenticatedRequest, res) => {
   try {
     // Managers see the organisation or one group; leads only their groups.
-    const scoped = await resolveReportScope(req.user!.id, req.query.groupId);
+    const scoped = await resolveReportScope(req.user!.id, req.query.groupId, viewedMembership(req));
     if (!scoped.ok) {
       res.status(scoped.status).json({ error: scoped.error });
       return;

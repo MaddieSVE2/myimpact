@@ -3,6 +3,7 @@ import { db, orgApiKeysTable, orgWebhooksTable, orgMembersTable, webhookDeliveri
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { randomUUID, randomBytes } from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { viewedMembership } from "../lib/viewAsOrg.js";
 import { generateApiKey } from "../lib/orgApiKey.js";
 import { SUPPORTED_EVENTS, type WebhookEvent } from "../lib/webhookDispatcher.js";
 import { getOrgSharingContext, REVOKED_ORG_MESSAGE } from "../lib/orgSharing.js";
@@ -14,7 +15,7 @@ type Scope = (typeof ALLOWED_SCOPES)[number];
 
 async function requireOrgManager(req: AuthenticatedRequest, res: Response) {
   const userId = req.user!.id;
-  const membership = await db.query.orgMembersTable.findFirst({
+  const membership = viewedMembership(req) ?? await db.query.orgMembersTable.findFirst({
     where: eq(orgMembersTable.userId, userId),
   });
   if (!membership) {
