@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import {
   computeEstimateActualReconciliation,
+  findDuplicateShareOrTwinRecords,
   normalizeActivityLocation,
   deriveReportingYear,
   parseRecordKind,
@@ -395,6 +396,55 @@ describe("org-submission personal twin dedupe", () => {
     const recon = computeEstimateActualReconciliation([orgRow, personalTwin]);
     expect(recon.valueExcess).toBeCloseTo(214.05, 2);
     expect(recon.hoursExcess).toBe(5);
+  });
+
+  describe("a shared report and its organisation copy", () => {
+    const entryDate = new Date("2026-06-15T00:00:00Z");
+    const activitiesJson = [{ activityId: "food_bank", quantity: 5, hoursPerYear: 5 }];
+    const report = {
+      id: 80,
+      userId: "u-1",
+      kind: "annual_estimate",
+      source: "user",
+      submittedToOrgId: null,
+      activitiesJson,
+      entryDate,
+      resultJson: {
+        totalValue: 214.05,
+        totalHours: 5,
+        contributionValue: 61.05,
+        activityBreakdowns: [mkBreakdown("food_bank", 75, 5)],
+      },
+    };
+    const share = {
+      ...report,
+      id: 81,
+      source: "member-submitted",
+      submittedToOrgId: "org-1",
+      sourceReportId: 80,
+    };
+    const duplicateIds = (rows: Array<typeof report | typeof share>) =>
+      [...findDuplicateShareOrTwinRecords(rows)].map((r) => r.id);
+
+    it("drops only the copy, even when both list identical activities on the same date", () => {
+      // The copy is linked by sourceReportId. It must not also be matched to
+      // the report as an unlinked twin, or neither would be counted.
+      expect(duplicateIds([report, share])).toEqual([81]);
+      expect(duplicateIds([share, report])).toEqual([81]);
+      const recon = computeEstimateActualReconciliation([report, share]);
+      expect(recon.valueExcess).toBeCloseTo(214.05, 2);
+      expect(recon.hoursExcess).toBe(5);
+    });
+
+    it("drops both copies and keeps the report when it is shared with two organisations", () => {
+      const secondShare = { ...share, id: 82, submittedToOrgId: "org-2" };
+      expect(duplicateIds([report, share, secondShare])).toEqual([81, 82]);
+    });
+
+    it("keeps a separate personal entry with the same activities and date", () => {
+      const separate = { ...report, id: 83 };
+      expect(duplicateIds([report, separate, share])).toEqual([81]);
+    });
   });
 
   it("leaves a personal twin untouched when the org row is not in the input set", () => {
