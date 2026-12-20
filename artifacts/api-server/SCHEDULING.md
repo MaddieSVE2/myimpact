@@ -54,7 +54,30 @@ published app, gzips it and streams it straight into App Storage at
 no copy of the data is written to the server's disk. The newest 30 are kept.
 It refuses to run outside the published app (`REPLIT_DEPLOYMENT=1`), where
 `DATABASE_URL` would be the development database. A failure is emailed to
-`BACKUP_NOTIFY_EMAIL` when that is set, and fails the GitHub run.
+`BACKUP_NOTIFY_EMAIL`, or to the team inboxes when that is not set, and fails
+the GitHub run.
+
+A backup that never finishes (the instance stopped part-way through, say)
+fails nothing, so every scheduler call also checks when a backup last
+succeeded (`src/jobs/backupWatch.ts`). After 48 hours without one it emails
+the same address, once a day, until a backup succeeds.
+
+### Testing that a backup restores
+
+A backup is only known to work once it has been restored. From the workspace
+Shell, about once a month and after any change to the backup:
+
+`pnpm --filter @workspace/api-server run backup:restore-test`
+
+It streams the newest daily backup from App Storage into a scratch database
+on the development server, lists every table with its row count, checks the
+core tables arrived with rows in them, then drops the scratch database. It
+ends with `RESTORE TEST PASSED` or `RESTORE TEST FAILED` and the reason, and
+also fails when the newest backup is over 48 hours old. Nothing is written to
+disk. Name a file to test an older backup. If the scratch database cannot be
+created, make an empty database and pass it with `--database-url <url>`; it
+is emptied again afterwards. The script refuses a database that already has
+tables, and refuses to run inside the published app.
 
 To restore, from the workspace Shell:
 

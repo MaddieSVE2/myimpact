@@ -7,6 +7,8 @@ const runner = vi.hoisted(() => ({
   runScheduledJob: vi.fn(),
 }));
 vi.mock("../src/jobs/runner.js", () => runner);
+const backupWatch = vi.hoisted(() => ({ warnIfBackupStale: vi.fn().mockResolvedValue(false) }));
+vi.mock("../src/jobs/backupWatch.js", () => backupWatch);
 
 import scheduledJobsRouter from "../src/routes/scheduled-jobs.js";
 
@@ -107,6 +109,14 @@ describe("scheduled jobs trigger", () => {
         ],
       });
       expect(runner.runScheduledJob.mock.calls).toEqual([["onboarding-emails"], ["calendar-sync"]]);
+    });
+
+    it("checks the backup is not stale, after the jobs have run", async () => {
+      await runDue().set("Authorization", `Bearer ${CRON_TOKEN}`);
+      expect(backupWatch.warnIfBackupStale).toHaveBeenCalledTimes(1);
+      expect(backupWatch.warnIfBackupStale.mock.invocationCallOrder[0]).toBeGreaterThan(
+        runner.runScheduledJob.mock.invocationCallOrder.at(-1)!,
+      );
     });
 
     it("answers GET the same way", async () => {

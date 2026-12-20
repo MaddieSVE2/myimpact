@@ -2,6 +2,7 @@ import { Router, type IRouter, type NextFunction, type Request, type Response } 
 import { timingSafeEqual } from "crypto";
 import { isScheduledJobId, type ScheduledJobId } from "../lib/scheduledJobs.js";
 import { dueJobIds, runScheduledJob } from "../jobs/runner.js";
+import { warnIfBackupStale } from "../jobs/backupWatch.js";
 
 /**
  * Triggers for the scheduled jobs (see SCHEDULING.md). Every job runs inside
@@ -56,6 +57,7 @@ export const requireScheduledJobsToken = requireToken(["SCHEDULED_JOBS_TOKEN"]);
 const requireRunDueToken = requireToken(["SCHEDULED_JOBS_TOKEN", "SCHEDULED_JOBS_CRON_TOKEN"]);
 
 router.post("/internal/scheduled-jobs/due", requireScheduledJobsToken, async (_req, res) => {
+  await warnIfBackupStale();
   res.json({ due: await dueJobIds() });
 });
 
@@ -90,6 +92,8 @@ async function runDue(_req: Request, res: Response): Promise<void> {
     const result = await runScheduledJob(id);
     jobs.push(result.status === "ran" ? { id, status: "ran", ok: result.ok, ms: result.ms } : { id, status: result.status });
   }
+  // After the jobs, so a backup that has just succeeded is counted.
+  await warnIfBackupStale();
   const failed = jobs.filter((j) => j.status === "ran" && !j.ok).map((j) => j.id);
   res.status(failed.length > 0 ? 500 : 200).json({ ok: failed.length === 0, failed, jobs });
 }

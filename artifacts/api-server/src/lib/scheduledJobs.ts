@@ -89,6 +89,13 @@ export const SCHEDULED_JOBS: readonly JobSpec[] = [
   { id: "monthly-activity-prompt", args: () => [], schedule: { kind: "monthEnd", hourUTC: 9 } },
 ];
 
+/**
+ * The ai_alert_state keys under which jobs/runner.ts records when each job
+ * last started and last succeeded.
+ */
+export const jobAttemptKey = (id: ScheduledJobId): string => `scheduled_job:${id}:attempt`;
+export const jobSuccessKey = (id: ScheduledJobId): string => `scheduled_job:${id}:success`;
+
 export function isScheduledJobId(value: string): value is ScheduledJobId {
   return (SCHEDULED_JOB_IDS as readonly string[]).includes(value);
 }
