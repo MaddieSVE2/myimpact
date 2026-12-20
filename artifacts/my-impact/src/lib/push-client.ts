@@ -58,30 +58,36 @@ async function getRegistration(): Promise<ServiceWorkerRegistration> {
 }
 
 /**
- * Ask the browser for permission, subscribe via the service worker, and
- * register the subscription with the API. Idempotent.
+ * True when a browser subscription was made with a different server key from
+ * the one the API uses now. That happens after the key is replaced: the push
+ * service refuses every send to the old subscription, and the browser keeps
+ * handing the old one back until it is unsubscribed. A browser that does not
+ * report the key is left alone.
  */
-export async function enablePush(): Promise<void> {
-  if (!isPushSupported()) throw new Error("Push notifications are not supported on this device.");
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") {
-    throw new Error("Notifications permission was not granted.");
+export function subscriptionKeyDiffers(
+  subscribedWith: ArrayBuffer | null | undefined,
+  serverKey: Uint8Array,
+): boolean {
+  if (!subscribedWith) return false;
+  const current = new Uint8Array(subscribedWith);
+  if (current.length !== serverKey.length) return true;
+  for (let i = 0; i < current.length; i++) {
+    if (current[i] !== serverKey[i]) return true;
   }
+  return false;
+}
 
-  const reg = await getRegistration();
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    const publicKey = await getPublicKey();
-    const keyBytes = urlBase64ToUint8Array(publicKey);
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: keyBytes.buffer.slice(
-        keyBytes.byteOffset,
-        keyBytes.byteOffset + keyBytes.byteLength,
-      ) as ArrayBuffer,
-    });
-  }
+function subscribeBrowser(reg: ServiceWorkerRegistration, keyBytes: Uint8Array): Promise<PushSubscription> {
+  return reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: keyBytes.buffer.slice(
+      keyBytes.byteOffset,
+      keyBytes.byteOffset + keyBytes.byteLength,
+    ) as ArrayBuffer,
+  });
+}
 
+async function registerSubscription(sub: PushSubscription): Promise<void> {
   const json = sub.toJSON();
   const res = await fetch(`${BASE}/api/push/subscribe`, {
     method: "POST",
@@ -96,6 +102,76 @@ export async function enablePush(): Promise<void> {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error ?? "Could not register subscription.");
+  }
+}
+
+async function forgetSubscription(endpoint: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/push/unsubscribe`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint }),
+  });
+  if (!res.ok) throw new Error("Could not remove the old subscription.");
+}
+
+/**
+ * Swaps a subscription made with an old server key for one made with the
+ * current key. The old one is removed from the server before the new one is
+ * made, so if the new one fails the member has no push set up and gets
+ * reminders by email, not a subscription that can never be delivered to.
+ */
+async function replaceSubscription(
+  reg: ServiceWorkerRegistration,
+  old: PushSubscription,
+  keyBytes: Uint8Array,
+): Promise<PushSubscription> {
+  await old.unsubscribe();
+  await forgetSubscription(old.endpoint);
+  return subscribeBrowser(reg, keyBytes);
+}
+
+/**
+ * Ask the browser for permission, subscribe via the service worker, and
+ * register the subscription with the API. Idempotent.
+ */
+export async function enablePush(): Promise<void> {
+  if (!isPushSupported()) throw new Error("Push notifications are not supported on this device.");
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    throw new Error("Notifications permission was not granted.");
+  }
+
+  const reg = await getRegistration();
+  const keyBytes = urlBase64ToUint8Array(await getPublicKey());
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await subscribeBrowser(reg, keyBytes);
+  } else if (subscriptionKeyDiffers(sub.options?.applicationServerKey, keyBytes)) {
+    sub = await replaceSubscription(reg, sub, keyBytes);
+  }
+  await registerSubscription(sub);
+}
+
+/**
+ * Run when a signed-in member opens the app. If this browser has push
+ * switched on with a server key that has since been replaced, it subscribes
+ * again with the current key. Does nothing for a browser without push, and
+ * never asks for permission. A failure is logged and left for Settings,
+ * where the member can switch reminders on again.
+ */
+export async function refreshPushSubscriptionIfKeyChanged(): Promise<void> {
+  try {
+    if (!isPushSupported() || currentPermission() !== "granted") return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    const keyBytes = urlBase64ToUint8Array(await getPublicKey());
+    if (!subscriptionKeyDiffers(sub.options?.applicationServerKey, keyBytes)) return;
+    await registerSubscription(await replaceSubscription(reg, sub, keyBytes));
+  } catch (err) {
+    console.warn("[push] could not refresh the subscription after a key change:", err);
   }
 }
 
