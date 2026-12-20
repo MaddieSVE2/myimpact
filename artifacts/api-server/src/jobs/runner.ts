@@ -12,18 +12,16 @@ import { inArray, sql } from "drizzle-orm";
 import {
   SCHEDULED_JOBS,
   isJobDue,
+  jobAttemptKey as attemptKey,
+  jobSuccessKey as successKey,
   type JobHistory,
   type JobSpec,
   type ScheduledJobId,
 } from "../lib/scheduledJobs.js";
 import { JOB_RUNNERS } from "./index.js";
 
-const STATE_PREFIX = "scheduled_job:";
 // Arbitrary constant identifying the scheduled-jobs advisory lock.
 const JOBS_LOCK_ID = 727_001;
-
-const attemptKey = (id: string) => `${STATE_PREFIX}${id}:attempt`;
-const successKey = (id: string) => `${STATE_PREFIX}${id}:success`;
 
 async function loadHistory(): Promise<Map<ScheduledJobId, JobHistory>> {
   const keys = SCHEDULED_JOBS.flatMap((j) => [attemptKey(j.id), successKey(j.id)]);

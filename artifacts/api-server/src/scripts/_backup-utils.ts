@@ -63,3 +63,25 @@ export function utcTimestamp(): string {
     `T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}`
   );
 }
+
+/** `databaseUrl` pointed at another database on the same server. */
+export function scratchDatabaseUrl(databaseUrl: string, databaseName: string): string {
+  const url = new URL(databaseUrl);
+  url.pathname = `/${databaseName}`;
+  return url.toString();
+}
+
+/**
+ * True when two connection strings name the same database on the same
+ * server. Neon's pooled host (`<endpoint>-pooler.<region>…`) and its direct
+ * host are the same server.
+ */
+export function sameDatabase(a: string, b: string): boolean {
+  const key = (raw: string) => {
+    const url = new URL(raw);
+    const [first = "", ...rest] = url.hostname.toLowerCase().split(".");
+    const host = [first.replace(/-pooler$/, ""), ...rest].join(".");
+    return `${host}:${url.port || "5432"}${decodeURIComponent(url.pathname)}`;
+  };
+  return key(a) === key(b);
+}

@@ -101,6 +101,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSentryUser(user ? { id: user.id } : null);
   }, [user]);
 
+  // After the server's push key is replaced, a browser that already has
+  // reminders switched on must subscribe again. Loaded on demand to keep it
+  // out of the main bundle.
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return;
+    void import("@/lib/push-client").then((m) => m.refreshPushSubscriptionIfKeyChanged());
+  }, [userId]);
+
   useEffect(() => {
     if (!isLoading) setSignedInHint(!!user);
   }, [isLoading, user]);

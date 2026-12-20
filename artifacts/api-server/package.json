@@ -13,6 +13,7 @@
     "backup:scheduled": "tsx ./src/scripts/backup-db.ts --prune --keep 12 --notify",
     "backup:prod": "tsx ./src/scripts/backup-db.ts --target prod",
     "backup:fetch": "tsx ./src/scripts/fetch-backup.ts",
+    "backup:restore-test": "tsx ./src/scripts/restore-test.ts",
     "digest:send": "tsx ./src/scripts/send-monthly-digest.ts",
     "digest:scheduled": "tsx ./src/scripts/send-monthly-digest.ts --skip-recently-sent --notify",
     "onboarding:emails": "tsx ./src/scripts/onboarding-emails.ts",

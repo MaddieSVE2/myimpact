@@ -5,8 +5,9 @@
  * `pg_dump` output is gzipped and streamed straight into App Storage under
  * `<PRIVATE_OBJECT_DIR>/backups/prod-daily/`, so no copy of the data is
  * written to the server's disk. The newest PROD_BACKUP_KEEP backups are kept
- * and older ones deleted. A failure is emailed to BACKUP_NOTIFY_EMAIL when
- * that is set.
+ * and older ones deleted. A failure is emailed to BACKUP_NOTIFY_EMAIL, or to
+ * the team inboxes when that is not set. jobs/backupWatch.ts covers the runs
+ * that stop without failing.
  *
  * Only runs where REPLIT_DEPLOYMENT=1, because only there is DATABASE_URL the
  * production database (in the workspace it is the development database,
@@ -15,32 +16,78 @@
  *
  * Restore: `pnpm --filter @workspace/api-server run backup:fetch <file name>`
  * downloads one, then `gunzip -c <file> | psql "<database url>"`.
+ * `backup:restore-test` (scripts/restore-test.ts) proves a backup restores.
  */
 import { spawn } from "child_process";
 import { createGzip } from "zlib";
 import { pipeline } from "stream/promises";
 import { storage, parseObjectStorageDir, formatBytes, utcTimestamp } from "../scripts/_backup-utils.js";
 import { getUncachableResendClient } from "../lib/resend.js";
+import { ADMIN_NOTIFICATION_EMAILS } from "../lib/adminEmails.js";
 
 export const PROD_BACKUP_KEEP = 30;
-const BACKUP_DIR = "backups/prod-daily/";
+export const BACKUP_DIR = "backups/prod-daily/";
 const FILE_PREFIX = "myimpact-prod-";
 const FILE_SUFFIX = ".sql.gz";
 const STDERR_LIMIT = 4000;
 
+const baseName = (objectName: string) => objectName.slice(objectName.lastIndexOf("/") + 1);
+
+/** The daily backups among `objectNames`, oldest first. Names carry a UTC timestamp, so they sort by age. */
+function dailyBackups(objectNames: string[]): string[] {
+  return objectNames
+    .filter((n) => baseName(n).startsWith(FILE_PREFIX) && baseName(n).endsWith(FILE_SUFFIX))
+    .sort();
+}
+
 /**
- * Which backups to delete so only the newest `keep` remain. Names carry a
- * UTC timestamp, so newest sorts last. Files that are not daily backups are
- * never touched.
+ * Which backups to delete so only the newest `keep` remain. Files that are
+ * not daily backups are never touched.
  */
 export function backupsToPrune(objectNames: string[], keep: number): string[] {
-  const backups = objectNames
-    .filter((n) => {
-      const base = n.slice(n.lastIndexOf("/") + 1);
-      return base.startsWith(FILE_PREFIX) && base.endsWith(FILE_SUFFIX);
-    })
-    .sort();
+  const backups = dailyBackups(objectNames);
   return backups.slice(0, Math.max(0, backups.length - keep));
+}
+
+/** The newest daily backup among `objectNames`, or null when there is none. */
+export function newestBackup(objectNames: string[]): string | null {
+  return dailyBackups(objectNames).at(-1) ?? null;
+}
+
+/** When a daily backup was taken, read from its name, or null when the name is not one. */
+export function backupTakenAt(objectName: string): Date | null {
+  const base = baseName(objectName);
+  if (!base.startsWith(FILE_PREFIX) || !base.endsWith(FILE_SUFFIX)) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})(\d{2})$/.exec(base.slice(FILE_PREFIX.length, -FILE_SUFFIX.length));
+  if (!m) return null;
+  const at = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])));
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+/**
+ * Who hears about a backup problem: BACKUP_NOTIFY_EMAIL, or the team inboxes
+ * when it is not set, so the alert is never switched off by a missing setting.
+ */
+export function backupAlertRecipients(env: NodeJS.ProcessEnv = process.env): string | string[] {
+  const to = (env.BACKUP_NOTIFY_EMAIL ?? "").trim();
+  return to || ADMIN_NOTIFICATION_EMAILS;
+}
+
+/** Emails a backup problem. Resolves to false, having logged why, when it was not sent. */
+export async function sendBackupAlert(subject: string, text: string): Promise<boolean> {
+  try {
+    const { client, fromEmail } = await getUncachableResendClient("internal");
+    // Resend reports a refused send in its answer instead of throwing.
+    const { error } = await client.emails.send({ from: fromEmail, to: backupAlertRecipients(), subject, text });
+    if (error) {
+      console.error("[database-backup] the alert email was refused:", error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("[database-backup] could not send the alert email:", err);
+    return false;
+  }
 }
 
 /** Streams pg_dump through gzip into `destination`; rejects with pg_dump's stderr on failure. */
@@ -70,20 +117,11 @@ export async function dumpTo(databaseUrl: string, destination: NodeJS.WritableSt
 }
 
 async function notifyFailure(error: unknown): Promise<void> {
-  const to = process.env.BACKUP_NOTIFY_EMAIL;
-  if (!to) return;
-  try {
-    const { client, fromEmail } = await getUncachableResendClient("internal");
-    const message = error instanceof Error ? error.message : String(error);
-    await client.emails.send({
-      from: fromEmail,
-      to,
-      subject: "My Impact: daily database backup FAILED",
-      text: `The daily production database backup failed at ${new Date().toISOString()}.\n\n${message}\n\nThe scheduler retries on the next run. Details are in the Replit deployment logs.`,
-    });
-  } catch (err) {
-    console.error("[database-backup] could not send the failure email:", err);
-  }
+  const message = error instanceof Error ? error.message : String(error);
+  await sendBackupAlert(
+    "My Impact: daily database backup FAILED",
+    `The daily production database backup failed at ${new Date().toISOString()}.\n\n${message}\n\nThe scheduler retries on the next run. Details are in the Replit deployment logs.`,
+  );
 }
 
 export async function runDatabaseBackup(args: string[]): Promise<boolean> {
