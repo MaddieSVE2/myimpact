@@ -5,7 +5,7 @@ import { randomUUID, randomBytes } from "crypto";
 import { promises as dnsPromises } from "dns";
 import { configuredProviders, isProviderConfigured, normalizeDomain, type SsoProvider } from "../lib/oidc.js";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
-import { requireOrgManager } from "../lib/orgManager.js";
+import { refusedForDemoSignIn, requireOrgManager } from "../lib/orgManager.js";
 
 /**
  * Enterprise SSO configuration (manager-only), including the DNS check that
@@ -49,6 +49,7 @@ router.get("/sso/config", authenticate, async (req: AuthenticatedRequest, res) =
 router.post("/sso/config", authenticate, async (req: AuthenticatedRequest, res) => {
   const membership = await requireOrgManager(req, res);
   if (!membership) return;
+  if (refusedForDemoSignIn(req, res)) return;
 
   const { provider, domain, tenantId, enforceSSO } = req.body ?? {};
   if (provider !== "google" && provider !== "microsoft") {

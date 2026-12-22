@@ -1,3 +1,4 @@
+import { DEMO_ORG_ID } from "./demoAccounts.js";
 import {
   db,
   organisationsTable,
@@ -22,7 +23,6 @@ const STARTUP_DELAY_MS = 90 * 1000;
 // Last-sent timestamps live in the generic keyed alert-state table,
 // one row per org: key = `approval_digest:<orgId>`.
 const STATE_KEY_PREFIX = "approval_digest:";
-const DEMO_ORG_ID = "demo-org-0000000000000";
 
 function getAppUrl(): string {
   const url =

@@ -1,5 +1,6 @@
-# ESLint over the workspace (eslint.config.mjs) and the TypeScript check of
-# every package, on every push and pull request. Errors fail the check;
+# ESLint over the workspace (eslint.config.mjs), the TypeScript check of
+# every package and the tests of the release script, on every push and pull
+# request. Errors fail the check;
 # ESLint warnings are listed but don't.
 name: Lint
 
@@ -36,3 +37,6 @@ jobs:
 
       - name: Type check
         run: pnpm run typecheck
+
+      - name: Script tests
+        run: pnpm run test:scripts

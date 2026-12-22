@@ -7,7 +7,8 @@ import { summarizeOrgActivities } from "../lib/orgActivitySummary.js";
 import { eligibleRecordsCondition, pendingRecordsCondition } from "../lib/pendingRecords.js";
 import { randomUUID, randomBytes } from "crypto";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
-import { requireOrgManager } from "../lib/orgManager.js";
+import { refusedForDemoSignIn, requireOrgManager } from "../lib/orgManager.js";
+import { DEMO_ORG_JOIN_MESSAGE, isDemoOrg, isDemoPersonaEmail } from "../lib/demoAccounts.js";
 import { endOrgView, viewedMembership } from "../lib/viewAsOrg.js";
 import { customLinesFromResult } from "../lib/customLines.js";
 import { memberArea } from "../lib/profileLocation.js";
@@ -162,12 +163,18 @@ router.post("/register", orgRegisterRateLimit, async (req, res) => {
   res.json({ ok: true });
 });
 
-router.get("/list", authenticate, async (_req: AuthenticatedRequest, res) => {
+/** The demo organisations are only for the shared demo sign-ins: a real account never joins one. */
+function closedDemoOrg(orgId: string, email: string): boolean {
+  return isDemoOrg(orgId) && !isDemoPersonaEmail(email);
+}
+
+router.get("/list", authenticate, async (req: AuthenticatedRequest, res) => {
   const orgs = await db.query.organisationsTable.findMany({
     columns: { id: true, name: true },
     orderBy: (t, { asc }) => [asc(t.name)],
   });
-  res.json({ orgs });
+  // Not offered to real accounts, which cannot join them.
+  res.json({ orgs: orgs.filter((org) => !closedDemoOrg(org.id, req.user!.email)) });
 });
 
 router.post("/validate-invite", authenticate, async (req: AuthenticatedRequest, res) => {
@@ -198,6 +205,11 @@ router.post("/validate-invite", authenticate, async (req: AuthenticatedRequest, 
 
   if (org.revokedAt) {
     res.status(403).json({ error: "This organisation is no longer active on My Impact." });
+    return;
+  }
+
+  if (closedDemoOrg(org.id, req.user!.email)) {
+    res.status(403).json({ error: DEMO_ORG_JOIN_MESSAGE });
     return;
   }
 
@@ -258,6 +270,11 @@ router.post("/join", authenticate, async (req: AuthenticatedRequest, res) => {
 
   const userId = req.user!.id;
   const userEmail = req.user!.email;
+
+  if (closedDemoOrg(org.id, userEmail)) {
+    res.status(403).json({ error: DEMO_ORG_JOIN_MESSAGE });
+    return;
+  }
 
   const deactivated = await isDeactivatedFrom(org.id, userId);
   const reclaiming = deactivated && (await canReclaimOrg(org, userEmail));
@@ -2258,6 +2275,7 @@ const inviteSendLimiter = createRateLimiter({
 router.post("/my/invites", authenticate, inviteSendLimiter, async (req: AuthenticatedRequest, res) => {
   const membership = await requireManagerMembership(req, res);
   if (!membership) return;
+  if (refusedForDemoSignIn(req, res)) return;
 
   const emailRaw = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw)) {
@@ -2310,6 +2328,7 @@ router.post("/my/invites", authenticate, inviteSendLimiter, async (req: Authenti
 router.post("/my/invites/:id/resend", authenticate, inviteSendLimiter, async (req: AuthenticatedRequest, res) => {
   const membership = await requireManagerMembership(req, res);
   if (!membership) return;
+  if (refusedForDemoSignIn(req, res)) return;
   const id = String(req.params.id);
   const invite = await db.query.orgInvitesTable.findFirst({
     where: and(eq(orgInvitesTable.id, id), eq(orgInvitesTable.orgId, membership.orgId)),

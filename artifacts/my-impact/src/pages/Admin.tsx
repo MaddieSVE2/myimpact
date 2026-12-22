@@ -141,6 +141,7 @@ export default function Admin() {
   const [error, setError] = useState<string | null>(null);
   const [userPage, setUserPage] = useState(1);
   const [userTotal, setUserTotal] = useState(0);
+  const [seededHidden, setSeededHidden] = useState(0);
   const [userTotalPages, setUserTotalPages] = useState(1);
 
   const [orgRequests, setOrgRequests] = useState<OrgRequest[]>([]);
@@ -244,6 +245,7 @@ export default function Admin() {
         if (data.error) throw new Error(data.error);
         setUsers(data.users);
         setUserTotal(data.total ?? data.users.length);
+        setSeededHidden(data.seededDemoAccountsHidden ?? 0);
         setUserTotalPages(data.totalPages ?? 1);
       })
       .catch((err) => setError(err.message ?? "Failed to load users"))
@@ -465,6 +467,7 @@ export default function Admin() {
         <p className="text-xs text-muted-foreground">
           {userTotal} user{userTotal !== 1 ? "s" : ""} total
           {userTotalPages > 1 ? ` · page ${userPage} of ${userTotalPages}` : ""}
+          {seededHidden > 0 ? ` · ${seededHidden.toLocaleString("en-GB")} seeded demo accounts not shown` : ""}
         </p>
         {userTotalPages > 1 && (
           <div className="flex items-center gap-2" data-testid="admin-users-pagination">

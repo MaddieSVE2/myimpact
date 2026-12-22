@@ -4,6 +4,20 @@ import { and, eq } from "drizzle-orm";
 import type { AuthenticatedRequest } from "../middleware/authenticate.js";
 import { REVOKED_ORG_MESSAGE } from "./orgSharing.js";
 import { viewedMembership } from "./viewAsOrg.js";
+import { DEMO_SIGN_IN_BLOCKED_MESSAGE, isDemoPersonaEmail } from "./demoAccounts.js";
+
+/**
+ * Stops a shared demo sign-in doing something that reaches outside the demo:
+ * emailing an address, creating a key for the API, or pointing the server at
+ * a URL. Anyone can use those sign-ins, so these would otherwise be open to
+ * the public. Sends the 403 and returns true when refused, so callers
+ * `return` straight away. An admin viewing an organisation is not affected.
+ */
+export function refusedForDemoSignIn(req: AuthenticatedRequest, res: Response): boolean {
+  if (!isDemoPersonaEmail(req.user!.email)) return false;
+  res.status(403).json({ error: DEMO_SIGN_IN_BLOCKED_MESSAGE, code: "demo_sign_in" });
+  return true;
+}
 
 /**
  * The signed-in user's active membership when they manage an organisation

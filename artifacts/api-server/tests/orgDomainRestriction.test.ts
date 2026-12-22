@@ -586,3 +586,85 @@ describe("POST /api/org/join — allowedDomain enforcement", () => {
     expect(state.inserts.filter((i) => i.table === "org_members")).toHaveLength(0);
   });
 });
+
+describe("the demo organisations are closed to real accounts", () => {
+  const demoOrg = { ...baseOrg, id: "demo-org-0000000000000", name: "Demo Organisation", inviteCode: "DEMO-0000" };
+  const uniOrg = { ...baseOrg, id: "uni-org-0000000000000", name: "My Impact University", inviteCode: "UNI-0000" };
+
+  it.each([demoOrg, uniOrg])("refuses a real account joining $name", async (org) => {
+    state.authUser = { id: "real-1", email: "sam@example.com" };
+    state.organisation = org;
+
+    const res = await request(makeApp()).post("/api/org/join").send({ inviteCode: org.inviteCode, orgId: org.id });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatch(/demonstrations only/);
+    expect(state.inserts.filter((i) => i.table === "org_members")).toHaveLength(0);
+  });
+
+  it("refuses at the invite check too, so the join screen says why", async () => {
+    state.authUser = { id: "real-1", email: "sam@example.com" };
+    state.organisation = demoOrg;
+
+    const res = await request(makeApp()).post("/api/org/validate-invite").send({ inviteCode: "demo-0000" });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatch(/demonstrations only/);
+  });
+
+  it("still lets a shared demo sign-in in", async () => {
+    state.authUser = { id: "persona-1", email: "student@student.org" };
+    state.organisation = demoOrg;
+    state.membershipQueue.push(null);
+
+    const res = await request(makeApp()).post("/api/org/validate-invite").send({ inviteCode: "DEMO-0000" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.orgId).toBe(demoOrg.id);
+  });
+
+  it("leaves every other organisation open", async () => {
+    state.authUser = { id: "real-1", email: "sam@example.com" };
+    state.organisation = baseOrg;
+    state.membershipQueue.push(null);
+
+    const res = await request(makeApp()).post("/api/org/validate-invite").send({ inviteCode: "ACME1234" });
+
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("invite emails from a shared demo sign-in", () => {
+  const manager = { orgId: "demo-org-0000000000000", userId: "u-1", role: "manager", status: "active" };
+
+  it("are refused, and nothing is recorded", async () => {
+    state.authUser = { id: "u-1", email: "organisation@organisation.org" };
+    state.membershipQueue.push(manager);
+
+    const res = await request(makeApp()).post("/api/org/my/invites").send({ email: "stranger@example.com" });
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("demo_sign_in");
+    expect(state.inserts).toHaveLength(0);
+  });
+
+  it("are refused on a resend as well", async () => {
+    state.authUser = { id: "u-1", email: "University@University.org" };
+    state.membershipQueue.push(manager);
+
+    const res = await request(makeApp()).post("/api/org/my/invites/inv-1/resend");
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("demo_sign_in");
+  });
+
+  it("are not refused for a real manager", async () => {
+    state.authUser = { id: "mgr-1", email: "owner@acme.org" };
+    state.membershipQueue.push({ orgId: "org-1", userId: "mgr-1", role: "manager", status: "active" });
+
+    const res = await request(makeApp()).post("/api/org/my/invites").send({ email: "not-an-email" });
+
+    // Past the demo check and on to the ordinary validation.
+    expect(res.status).toBe(400);
+  });
+});

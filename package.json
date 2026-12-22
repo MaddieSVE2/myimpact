@@ -21,7 +21,9 @@
     "test:e2e:sso": "pnpm --filter @workspace/sso-e2e test",
     "test:sw-e2e": "pnpm --filter @workspace/sw-e2e test",
     "test:dependencies": "node --test scripts/dependency-compatibility.test.cjs && pnpm --filter @workspace/mockup-sandbox test",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "release:check": "node scripts/release-check.mjs",
+    "test:scripts": "node --test scripts/release-check.test.mjs"
   },
   "private": true,
   "devDependencies": {
