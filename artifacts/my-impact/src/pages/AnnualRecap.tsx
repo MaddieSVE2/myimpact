@@ -18,6 +18,7 @@ import {
   Music,
   Volume2,
   VolumeX,
+  BookOpen,
 } from "lucide-react";
 import { useGetAnnualRecap, getGetAnnualRecapQueryKey } from "@workspace/api-client-react";
 import { useAuth } from "@/lib/auth-context";
@@ -28,6 +29,8 @@ import {
   markRecapViewed,
   getShowMoneyPref,
   setShowMoneyPref as persistShowMoney,
+  getShowJournalPref,
+  setShowJournalPref as persistShowJournal,
   formatTopActivityMetric,
 } from "@/lib/recap-utils";
 import {
@@ -38,6 +41,7 @@ import {
   type RecapVideoFormat,
 } from "@/lib/recap-video";
 import { BASE } from "@/lib/api";
+import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
 
 const RECAP_MUSIC_URL = `${BASE}/audio/recap-theme.mp3`;
 
@@ -65,6 +69,7 @@ type StepKind =
   | "totalHours"
   | "topSdg"
   | "topActivity"
+  | "skills"
   | "biggestSession"
   | "journalHighlight"
   | "shareCard";
@@ -198,6 +203,12 @@ export default function AnnualRecap() {
     persistShowMoney(v);
   };
 
+  const [showJournal, setShowJournalState] = useState<boolean>(getShowJournalPref());
+  const setShowJournal = (v: boolean) => {
+    setShowJournalState(v);
+    persistShowJournal(v);
+  };
+
   const [stepIndex, setStepIndex] = useState(0);
   const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -233,9 +244,27 @@ export default function AnnualRecap() {
     loadLogoImage().then(setLogoImage).catch(() => {});
   }, []);
 
+  const trackedRecapYearRef = useRef<number | null>(null);
   useEffect(() => {
-    if (recap) markRecapViewed(yearFromQuery);
-  }, [recap, yearFromQuery]);
+    if (!recap) return;
+    markRecapViewed(yearFromQuery);
+    if (trackedRecapYearRef.current !== recap.year) {
+      trackedRecapYearRef.current = recap.year;
+      const skillsRaw = (recap as { skillsDeveloped?: unknown[] }).skillsDeveloped;
+      track(ANALYTICS_EVENTS.RECAP_OPENED, {
+        year: recap.year,
+        show_money: showMoney,
+        show_journal: showJournal,
+        has_journal: !!recap.journalHighlight,
+        skills_count: Array.isArray(skillsRaw) ? skillsRaw.length : 0,
+      });
+    }
+  }, [recap, yearFromQuery, showMoney, showJournal]);
+
+  const skillsDeveloped = useMemo(() => {
+    const raw = (recap as { skillsDeveloped?: Array<{ skill: string; hours: number; activities: number }> } | undefined)?.skillsDeveloped;
+    return Array.isArray(raw) ? raw : [];
+  }, [recap]);
 
   const steps: StepDef[] = useMemo(() => {
     if (!recap) return [];
@@ -245,12 +274,13 @@ export default function AnnualRecap() {
       { kind: "totalHours", enabled: recap.totalHours > 0 },
       { kind: "topSdg", enabled: !!recap.topSdg },
       { kind: "topActivity", enabled: !!recap.topActivity },
+      { kind: "skills", enabled: skillsDeveloped.length > 0 },
       { kind: "biggestSession", enabled: !!recap.biggestSession && (recap.recordCount ?? 0) > 1 },
-      { kind: "journalHighlight", enabled: !!recap.journalHighlight },
+      { kind: "journalHighlight", enabled: !!recap.journalHighlight && showJournal },
       { kind: "shareCard", enabled: true },
     ];
     return all.filter((s) => s.enabled);
-  }, [recap, showMoney]);
+  }, [recap, showMoney, showJournal, skillsDeveloped]);
 
   useEffect(() => {
     if (stepIndex >= steps.length && steps.length > 0) {
@@ -512,6 +542,60 @@ export default function AnnualRecap() {
               {showMoney
                 ? <><strong style={{ color: "#e8622a" }}>{formatCurrency(a.impactValue)}</strong> of value · {metric}</>
                 : <><strong style={{ color: "#e8622a" }}>{metric}</strong> in {a.category.toLowerCase()}</>}
+            </StepCaption>
+          </StepShell>
+        );
+      }
+      case "skills": {
+        return (
+          <StepShell>
+            <StepLabel>Skills I've developed</StepLabel>
+            <p
+              style={{
+                fontSize: "clamp(28px, 5vw, 44px)",
+                fontWeight: 900,
+                color: "white",
+                margin: 0,
+                lineHeight: 1.15,
+                letterSpacing: -1,
+                maxWidth: 700,
+                fontFamily: "'Outfit', 'Inter', sans-serif",
+              }}
+            >
+              What your {recap.year} activities built
+            </p>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                gap: 12,
+                marginTop: 28,
+                maxWidth: 640,
+              }}
+              data-testid="recap-skills-list"
+            >
+              {skillsDeveloped.map((item, idx) => (
+                <span
+                  key={item.skill}
+                  style={{
+                    padding: "10px 20px",
+                    borderRadius: 999,
+                    fontSize: "clamp(15px, 2.4vw, 18px)",
+                    fontWeight: 700,
+                    color: "white",
+                    background: idx < 2 ? "rgba(232,98,42,0.22)" : "rgba(255,255,255,0.08)",
+                    border: idx < 2 ? "1px solid rgba(232,98,42,0.75)" : "1px solid rgba(255,255,255,0.2)",
+                  }}
+                >
+                  {item.skill}
+                </span>
+              ))}
+            </div>
+            <StepCaption>
+              {recap.totalHours > 0
+                ? <>Transferable skills strengthened across <strong style={{ color: "white" }}>{formatNumber(recap.totalHours)} hours</strong> of giving back.</>
+                : <>Transferable skills strengthened through your community activities.</>}
             </StepCaption>
           </StepShell>
         );
@@ -860,6 +944,7 @@ export default function AnnualRecap() {
             ),
           }
         : null,
+      skills: skillsDeveloped.map((s) => s.skill),
       biggestRecord:
         recap!.biggestSession && (recap!.recordCount ?? 0) > 1
           ? {
@@ -977,6 +1062,13 @@ export default function AnnualRecap() {
     const year = recap?.year ?? "recap";
     const baseName = buildFileBaseName(year, v.format);
     downloadBlob(v.blob, `${baseName}.${v.extension}`);
+    track(ANALYTICS_EVENTS.RECAP_VIDEO_EXPORTED, {
+      year: typeof year === "number" ? year : yearFromQuery,
+      action: "download",
+      format: v.format,
+      show_money: showMoney,
+      music_enabled: v.hasAudio,
+    });
     if (v.posterBlob) {
       setTimeout(() => {
         downloadBlob(v.posterBlob!, `${baseName}-poster.jpg`);
@@ -1003,6 +1095,13 @@ export default function AnnualRecap() {
       : null;
     const shareText = buildShareCaption();
     const title = `My ${recap.year} in impact`;
+    track(ANALYTICS_EVENTS.RECAP_VIDEO_EXPORTED, {
+      year: recap.year,
+      action: "share",
+      format: v.format,
+      show_money: showMoney,
+      music_enabled: v.hasAudio,
+    });
 
     const canShare = (files: File[]) =>
       typeof navigator !== "undefined" &&
@@ -1053,6 +1152,18 @@ export default function AnnualRecap() {
           {recap.year} recap
         </p>
         <div className="flex items-center gap-2">
+          {recap.journalHighlight ? (
+            <button
+              onClick={() => setShowJournal(!showJournal)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-white/8 text-white/80 hover:bg-white/15 border border-white/10"
+              style={{ opacity: showJournal ? 1 : 0.65 }}
+              title={showJournal ? "Journal entry included · click to exclude" : "Journal entry excluded · click to include"}
+              data-testid="button-toggle-journal"
+            >
+              <BookOpen size={12} />
+              {showJournal ? "Journal on" : "Journal off"}
+            </button>
+          ) : null}
           <button
             onClick={() => setShowMoney(!showMoney)}
             className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-white/8 text-white/80 hover:bg-white/15 border border-white/10"

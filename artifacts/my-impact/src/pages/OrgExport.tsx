@@ -5,6 +5,7 @@ import {
   Download, FileSpreadsheet, FileText, EyeOff, AlertCircle, CheckCircle2,
 } from "lucide-react";
 import { useOrgPeriod } from "@/hooks/useOrgPeriod";
+import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
 import { OrgPeriodNavigator } from "@/components/OrgPeriodNavigator";
 import {
   DEMO_ORG_ID, DEMO_ACTIVITIES,
@@ -219,10 +220,22 @@ export default function OrgExport() {
   function handleCsvActivity() {
     if (filtered.length === 0) return;
     downloadCsv(activityExportRows(filtered, anonymise, memberDirectory), `${slug}-activity.csv`, csvAssumptions);
+    track(ANALYTICS_EVENTS.REPORT_EXPORTED, {
+      format: "csv_activity",
+      surface: "org",
+      source: "org_export",
+      anonymised: anonymise,
+    });
   }
   function handleCsvSdg() {
     if (sdgs.length === 0) return;
     downloadCsv(sdgExportRows(sdgs, locale), `${slug}-sdg-breakdown.csv`, csvAssumptions);
+    track(ANALYTICS_EVENTS.REPORT_EXPORTED, {
+      format: "csv_sdg",
+      surface: "org",
+      source: "org_export",
+      anonymised: anonymise,
+    });
   }
   const pdfArgs = useMemo(() => {
     if (!orgData?.org) return null;
@@ -273,6 +286,12 @@ export default function OrgExport() {
       pdfArgs.sroiCostBreakdown,
       pdfArgs.sections,
     );
+    track(ANALYTICS_EVENTS.REPORT_EXPORTED, {
+      format: "pdf",
+      surface: "org",
+      source: "org_export",
+      anonymised: anonymise,
+    });
   }
 
   // ----- Live preview --------------------------------------------------------

@@ -27,6 +27,13 @@ export const ANALYTICS_EVENTS = {
   IMPACT_RECORD_SAVED: "impact_record_saved",
   ORGANISATION_RECORD_SHARED: "organisation_record_shared",
   ORGANISATION_REGISTRATION_COMPLETED: "organisation_registration_completed",
+  RECAP_PROMO_CLICKED: "recap_promo_clicked",
+  RECAP_OPENED: "recap_opened",
+  RECAP_VIDEO_EXPORTED: "recap_video_exported",
+  REPORT_EXPORTED: "report_exported",
+  JOURNAL_ENTRY_SAVED: "journal_entry_saved",
+  CHALLENGE_CREATED: "challenge_created",
+  CHALLENGE_JOINED: "challenge_joined",
 } as const;
 
 export type AnalyticsEvent = (typeof ANALYTICS_EVENTS)[keyof typeof ANALYTICS_EVENTS];
@@ -59,7 +66,10 @@ function scalarProps(props?: Record<string, unknown>): AnalyticsData | undefined
 export function track(event: AnalyticsEvent, props?: Record<string, unknown>): void {
   if (typeof window === "undefined") return;
   try {
-    window.umami?.track(event, scalarProps(props));
+    // Replit-hosted Umami automatically tracks pageviews; only forward custom events.
+    if (event !== ANALYTICS_EVENTS.PAGE_VIEW) {
+      window.umami?.track(event, scalarProps(props));
+    }
     fetch(`${BASE}/api/analytics/track`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

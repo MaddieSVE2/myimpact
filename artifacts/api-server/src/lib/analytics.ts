@@ -23,6 +23,13 @@ export const ANALYTICS_EVENTS = [
   "impact_record_saved",
   "organisation_record_shared",
   "organisation_registration_completed",
+  "recap_promo_clicked",
+  "recap_opened",
+  "recap_video_exported",
+  "report_exported",
+  "journal_entry_saved",
+  "challenge_created",
+  "challenge_joined",
 ] as const;
 
 export type AnalyticsEventName = (typeof ANALYTICS_EVENTS)[number];

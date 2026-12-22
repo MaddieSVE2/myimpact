@@ -30,6 +30,35 @@ const SDGS: Record<string, { number: number; label: string; color: string }> = {
   "Animal Welfare": { number: 15, label: "Life on Land", color: "#56C02B" },
   "Emergency Response": { number: 16, label: "Peace, Justice & Strong Institutions", color: "#00689D" },
 };
+const RECAP_EXTRA_RULES: Array<[RegExp, string[]]> = [
+  [/befriend|companionship|isolated|lonely|neighbour|neighbor/i, ["Empathy and listening", "Communication", "Community support"]],
+  [/caring|carer|care admin|family member/i, ["Care and advocacy", "Organisation", "Resilience"]],
+  [/mental health|counsell|listening/i, ["Empathy and listening", "Communication", "Resilience"]],
+  [/arts|creative|music|theatre|drama/i, ["Creativity", "Collaboration"]],
+  [/recycl|food waste|energy|sustainable transport|cycling|walking|tree/i, ["Environmental stewardship", "Initiative"]],
+  [/blood|first aid/i, ["Community support", "Reliability"]],
+  [/admin|committee|trustee|coordinator|logistics/i, ["Organisation", "Project management", "Leadership"]],
+];
+
+/**
+ * Infers transferable skills developed from a member's logged activity.
+ * Builds on the org dashboard skill rules with extra coverage for caring,
+ * befriending, environmental, and administrative activities.
+ */
+export function inferActivitySkills(activityName: string, category: string): string[] {
+  const matched = new Set<string>();
+  for (const [re, skills] of RULES) {
+    if (re.test(activityName)) for (const s of skills) matched.add(s);
+  }
+  for (const [re, skills] of RECAP_EXTRA_RULES) {
+    if (re.test(activityName)) for (const s of skills) matched.add(s);
+  }
+  if (!matched.size) {
+    for (const s of CATEGORY_SKILLS[category] ?? ["Teamwork", "Community support"]) matched.add(s);
+  }
+  return [...matched];
+}
+
 export interface SummaryLine { memberId: string; category: string; activity: string; hours: number; socialValueGBP: number }
 export function summarizeOrgActivities(lines: SummaryLine[]) {
   const active = new Set(lines.map(l => l.memberId)).size;

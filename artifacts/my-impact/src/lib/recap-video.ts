@@ -28,6 +28,7 @@ export interface RecapVideoData {
   recordCount: number;
   topSdg: { name: string; color: string } | null;
   topActivity: { name: string; hours: number; value: number; category: string; metricLabel?: string } | null;
+  skills?: string[];
   biggestRecord: {
     title: string;
     dateLabel: string;
@@ -129,6 +130,7 @@ function buildScenes(data: RecapVideoData, layout: VideoLayout): Scene[] {
   scenes.push(headlineScene(data, layout));
   if (data.topSdg) scenes.push(sdgScene(data, data.topSdg, layout));
   if (data.topActivity) scenes.push(activityScene(data, data.topActivity, layout));
+  if (data.skills && data.skills.length > 0) scenes.push(skillsScene(data, data.skills.slice(0, 6), layout));
   if (data.biggestRecord) scenes.push(biggestScene(data, data.biggestRecord, layout));
   scenes.push(outroScene(data, layout));
   return scenes;
@@ -636,6 +638,84 @@ function activityScene(
         setFont(ctx, capSize, 700);
         const capLines = wrapLines(ctx, caption, contentMaxWidth);
         drawCenteredLines(ctx, capLines, cx, isLandscape ? 730 : 1320, capSize * 1.25, COLOR_ORANGE);
+      });
+    },
+  };
+}
+
+function skillsScene(
+  data: RecapVideoData,
+  skills: string[],
+  layout: VideoLayout,
+): Scene {
+  const { cx, isLandscape, contentMaxWidth } = layout;
+  return {
+    paint(ctx, alpha, localT) {
+      withFade(ctx, alpha, localT, (ctx) => {
+        drawEyebrow(ctx, "Skills I've developed", layout, isLandscape ? 215 : 640);
+
+        const pillFontSize = isLandscape ? 38 : 42;
+        const padX = isLandscape ? 36 : 38;
+        const pillH = isLandscape ? 80 : 88;
+        const gapX = isLandscape ? 22 : 20;
+        const gapY = isLandscape ? 24 : 26;
+
+        setFont(ctx, pillFontSize, 700, FONT_DISPLAY);
+        const pills = skills.map((label, idx) => ({
+          label,
+          w: Math.min(contentMaxWidth, Math.ceil(ctx.measureText(label).width) + padX * 2),
+          highlight: idx < 2,
+        }));
+
+        // Pack pills into balanced rows within contentMaxWidth
+        const rows: Array<typeof pills> = [];
+        let current: typeof pills = [];
+        let rowW = 0;
+        for (const p of pills) {
+          const nextW = current.length === 0 ? p.w : rowW + gapX + p.w;
+          if (current.length > 0 && nextW > contentMaxWidth) {
+            rows.push(current);
+            current = [p];
+            rowW = p.w;
+          } else {
+            current.push(p);
+            rowW = nextW;
+          }
+        }
+        if (current.length > 0) rows.push(current);
+
+        const totalH = rows.length * pillH + (rows.length - 1) * gapY;
+        const centerY = isLandscape ? 545 : 1030;
+        let y = centerY - totalH / 2;
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (const row of rows) {
+          const w = row.reduce((acc, p) => acc + p.w, 0) + (row.length - 1) * gapX;
+          let x = cx - w / 2;
+          for (const p of row) {
+            ctx.save();
+            ctx.fillStyle = p.highlight ? "rgba(232,98,42,0.22)" : "rgba(255,255,255,0.08)";
+            ctx.strokeStyle = p.highlight ? "rgba(232,98,42,0.75)" : "rgba(255,255,255,0.22)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(x, y, p.w, pillH, pillH / 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = COLOR_WHITE;
+            setFont(ctx, pillFontSize, 700, FONT_DISPLAY);
+            ctx.fillText(p.label, x + p.w / 2, y + pillH / 2 + 1);
+            ctx.restore();
+            x += p.w + gapX;
+          }
+          y += pillH + gapY;
+        }
+
+        const sub = data.totalHours > 0
+          ? `Built across ${formatNumber(data.totalHours)} hours in ${data.year}`
+          : `Built through your ${data.year} volunteering`;
+        setFont(ctx, isLandscape ? 34 : 38, 600);
+        drawCenteredLines(ctx, [sub], cx, isLandscape ? 830 : 1400, 44, "rgba(255,255,255,0.68)");
       });
     },
   };

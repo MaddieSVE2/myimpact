@@ -102,6 +102,11 @@ export function ReportActions({
       const url = URL.createObjectURL(await res.blob());
       download(url, `${fileStem}.pdf`);
       URL.revokeObjectURL(url);
+      track(ANALYTICS_EVENTS.REPORT_EXPORTED, {
+        format: "pdf",
+        surface: "member",
+        source,
+      });
     } catch {
       toast({ title: "PDF export failed", description: "Could not generate the PDF. Please try again.", variant: "destructive" });
     } finally {
@@ -113,6 +118,11 @@ export function ReportActions({
     setExporting(true);
     try {
       download((await paintCard()).toDataURL("image/png"), `${fileStem}.png`);
+      track(ANALYTICS_EVENTS.REPORT_EXPORTED, {
+        format: "png",
+        surface: "member",
+        source,
+      });
     } catch {
       toast({ title: "Export failed", description: "Could not generate the image.", variant: "destructive" });
     } finally {

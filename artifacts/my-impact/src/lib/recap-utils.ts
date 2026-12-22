@@ -62,6 +62,7 @@ export function clearRecapViewed(year: number): void {
 }
 
 const VALUE_PREF_KEY = "mi-recap-show-money";
+const JOURNAL_PREF_KEY = "mi-recap-show-journal";
 
 export function getShowMoneyPref(): boolean {
   try {
@@ -74,6 +75,20 @@ export function getShowMoneyPref(): boolean {
 export function setShowMoneyPref(value: boolean): void {
   try {
     localStorage.setItem(VALUE_PREF_KEY, String(value));
+  } catch {}
+}
+
+export function getShowJournalPref(): boolean {
+  try {
+    const stored = localStorage.getItem(JOURNAL_PREF_KEY);
+    if (stored === "false") return false;
+  } catch {}
+  return true;
+}
+
+export function setShowJournalPref(value: boolean): void {
+  try {
+    localStorage.setItem(JOURNAL_PREF_KEY, String(value));
   } catch {}
 }
 
