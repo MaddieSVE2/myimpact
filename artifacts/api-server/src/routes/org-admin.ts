@@ -7,6 +7,7 @@ import { viewedMembership } from "../lib/viewAsOrg.js";
 import { generateApiKey } from "../lib/orgApiKey.js";
 import { SUPPORTED_EVENTS, type WebhookEvent } from "../lib/webhookDispatcher.js";
 import { getOrgSharingContext, REVOKED_ORG_MESSAGE } from "../lib/orgSharing.js";
+import { refusedForDemoSignIn } from "../lib/orgManager.js";
 
 const router: IRouter = Router();
 
@@ -61,6 +62,7 @@ router.get("/api-keys", authenticate, async (req: AuthenticatedRequest, res) => 
 router.post("/api-keys", authenticate, async (req: AuthenticatedRequest, res) => {
   const m = await requireOrgManager(req, res);
   if (!m) return;
+  if (refusedForDemoSignIn(req, res)) return;
 
   const labelRaw = typeof req.body?.label === "string" ? req.body.label.trim() : "";
   if (!labelRaw || labelRaw.length > 80) {
@@ -182,6 +184,7 @@ router.get("/webhooks", authenticate, async (req: AuthenticatedRequest, res) => 
 router.post("/webhooks", authenticate, async (req: AuthenticatedRequest, res) => {
   const m = await requireOrgManager(req, res);
   if (!m) return;
+  if (refusedForDemoSignIn(req, res)) return;
 
   const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
   if (!url || !isAllowedWebhookUrl(url) || url.length > 500) {

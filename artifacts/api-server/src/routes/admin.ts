@@ -18,6 +18,7 @@ import { getMonthlyUsageReport, AI_BUDGET_ALERT_USD } from "../lib/aiUsage.js";
 import { isAdminEmail } from "../lib/adminEmails.js";
 import { removeFromOrgGroups } from "../lib/orgGroups.js";
 import { normalizeSubmittedUrl } from "../lib/charitySubmissionVerification.js";
+import { notSyntheticSeedEmail } from "../lib/demoAccounts.js";
 
 const router: IRouter = Router();
 
@@ -50,13 +51,24 @@ router.get("/users", authenticate, async (req: AuthenticatedRequest, res) => {
   const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit ?? 50)) || 50));
   const offset = (page - 1) * limit;
 
-  const [{ total }] = await db
-    .select({ total: sql<number>`count(*)::int` })
+  // The accounts seeded to fill the demo organisations are not people, so they
+  // are left out of the list and its total unless asked for (?demo=1).
+  const includeSeeded = req.query.demo === "1";
+  const realAccounts = includeSeeded ? undefined : notSyntheticSeedEmail(usersTable.email);
+
+  const [{ total, everyone }] = await db
+    .select({
+      total: includeSeeded
+        ? sql<number>`count(*)::int`
+        : sql<number>`count(*) FILTER (WHERE ${notSyntheticSeedEmail(usersTable.email)})::int`,
+      everyone: sql<number>`count(*)::int`,
+    })
     .from(usersTable);
 
   const users = await db
     .select()
     .from(usersTable)
+    .where(realAccounts)
     .orderBy(desc(usersTable.createdAt))
     .limit(limit)
     .offset(offset);
@@ -96,6 +108,8 @@ router.get("/users", authenticate, async (req: AuthenticatedRequest, res) => {
   res.json({
     users: result,
     total,
+    // How many seeded demo accounts the total leaves out.
+    seededDemoAccountsHidden: everyone - total,
     page,
     limit,
     totalPages: Math.max(1, Math.ceil(total / limit)),

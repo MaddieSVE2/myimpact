@@ -1,3 +1,4 @@
+import { DEMO_ORG_ID, UNI_ORG_ID } from "../lib/demoAccounts.js";
 import { Router, type IRouter } from "express";
 import { db, usersTable, magicTokensTable, organisationsTable, orgMembersTable, userProfilesTable, orgSsoConfigsTable, emailSuppressionsTable } from "@workspace/db";
 import { eq, and, gt, desc } from "drizzle-orm";
@@ -509,12 +510,10 @@ router.post("/birth-date", async (req: any, res) => {
   res.json({ ok: true, isMinor: ageGate.isMinor });
 });
 
-const DEMO_ORG_ID = "demo-org-0000000000000";
 const DEMO_ORG_NAME = "Demo Organisation";
 const DEMO_ORG_TYPE = "corporate";
 const DEMO_INVITE_CODE = "DEMO-0000";
 
-const UNI_ORG_ID = "uni-org-0000000000000";
 const UNI_ORG_NAME = "My Impact University";
 const UNI_ORG_TYPE = "university";
 const UNI_INVITE_CODE = "UNI-0000";

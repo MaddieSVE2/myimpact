@@ -113,3 +113,28 @@ describe("manager-only organisation routes", () => {
     expect(JSON.stringify(state.membershipQueries[0])).toContain('"active"');
   });
 });
+
+describe("single sign-on set-up from a shared demo sign-in", () => {
+  const body = { provider: "google", domain: "example.org" };
+
+  it("is refused", async () => {
+    state.authUser = { id: "user-1", email: "organisation@organisation.org" };
+    const res = await request(app).post("/api/org/sso/config").send(body);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("demo_sign_in");
+  });
+
+  it("still tells a demo member they are not a manager first", async () => {
+    state.authUser = { id: "user-1", email: "student@student.org" };
+    state.membership = { orgId: "org-1", userId: "user-1", role: "member", status: "active" };
+    const res = await request(app).post("/api/org/sso/config").send(body);
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe("Only organisation managers can perform this action.");
+  });
+
+  it("is not refused for a real manager", async () => {
+    const res = await request(app).post("/api/org/sso/config").send({ provider: "nope" });
+    // Past the demo check and on to the ordinary validation.
+    expect(res.status).toBe(400);
+  });
+});
