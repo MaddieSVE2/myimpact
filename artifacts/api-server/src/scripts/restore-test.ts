@@ -18,11 +18,14 @@
  *
  * It never restores into a database that already has tables, because the
  * dump drops and recreates every table it holds.
+ *
+ * Production can run a newer PostgreSQL than the development server. A dump
+ * from a newer release may hold statements an older one refuses, so the
+ * restore does not stop at the first error: every error is read, those that
+ * only mean "this server is older" are counted and reported, and any other
+ * error fails the test.
  */
 import { spawn } from "child_process";
-import { createGunzip } from "zlib";
-import { pipeline } from "stream/promises";
-import type { Readable } from "stream";
 import { BACKUP_DIR, backupTakenAt, newestBackup } from "../jobs/databaseBackup.js";
 import { BACKUP_STALE_AFTER_MS } from "../jobs/backupWatch.js";
 import {
@@ -31,6 +34,9 @@ import {
   formatBytes,
   scratchDatabaseUrl,
   sameDatabase,
+  restoreDump,
+  PSQL_NOT_INSTALLED as NO_PSQL,
+  type RestoreOutcome,
 } from "./_backup-utils.js";
 
 /** Tables a working copy of the app cannot be without. */
@@ -41,10 +47,10 @@ const STDERR_LIMIT = 4000;
 
 const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
-/** Runs psql against `url`, feeding it `input` when given. Resolves to its output; rejects with its error text. */
-async function psql(url: string, args: string[], input?: Readable): Promise<string> {
+/** Runs psql against `url`, stopping at the first error. Resolves to its output; rejects with its error text. */
+async function psql(url: string, args: string[]): Promise<string> {
   const proc = spawn("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", url, ...args], {
-    stdio: [input ? "pipe" : "ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
   let stderr = "";
@@ -54,22 +60,12 @@ async function psql(url: string, args: string[], input?: Readable): Promise<stri
   proc.stderr!.on("data", (chunk: Buffer) => {
     if (stderr.length < STDERR_LIMIT) stderr += chunk.toString();
   });
-  const exited = new Promise<void>((resolve, reject) => {
-    proc.on("error", (err: NodeJS.ErrnoException) =>
-      reject(err.code === "ENOENT" ? new Error("psql is not installed here. Run this from the Replit workspace Shell.") : err),
-    );
+  await new Promise<void>((resolve, reject) => {
+    proc.on("error", (err: NodeJS.ErrnoException) => reject(err.code === "ENOENT" ? new Error(NO_PSQL) : err));
     proc.on("close", (code) =>
       code === 0 ? resolve() : reject(new Error(`psql exited with ${code}: ${stderr.trim().slice(0, STDERR_LIMIT)}`)),
     );
   });
-  if (input) {
-    // psql closing early breaks the pipe: its own error is the one worth reporting.
-    const [fed, done] = await Promise.allSettled([pipeline(input, createGunzip(), proc.stdin!), exited]);
-    if (done.status === "rejected") throw done.reason;
-    if (fed.status === "rejected") throw fed.reason;
-  } else {
-    await exited;
-  }
   return stdout.trim();
 }
 
@@ -163,6 +159,8 @@ async function main(): Promise<boolean> {
   }
 
   let restored = false;
+  let outcome: RestoreOutcome;
+  let targetVersion: string;
   try {
     const existing = await tableNames(target);
     if (existing.length > 0) {
@@ -171,12 +169,24 @@ async function main(): Promise<boolean> {
       );
     }
 
-    // 3. Restore. ON_ERROR_STOP makes any failed statement fail the test.
+    // 3. Restore, reading every error psql reports.
     console.log("[3/4] Restoring (gunzip | psql)...");
     const started = Date.now();
     restored = true;
-    await psql(target, [], file.createReadStream());
-    console.log(`      Restored in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    outcome = await restoreDump(target, file.createReadStream());
+    targetVersion = await query(target, "SHOW server_version");
+    console.log(`      Finished in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    console.log(`      Backup is from PostgreSQL ${outcome.dumpedFrom ?? "(unknown)"}; this server is ${targetVersion}`);
+    if (outcome.olderServerOnly > 0) {
+      console.log(
+        `      ${outcome.olderServerOnly} statement(s) setting "pg_attver" were refused: this server is older than the backup's`,
+      );
+    }
+    if (outcome.unexpected > 0) {
+      problems.push(
+        `the restore reported ${outcome.unexpected} error(s); the first was: ${outcome.firstUnexpected}`,
+      );
+    }
 
     // 4. Check what arrived.
     console.log("[4/4] Checking the restored database");
@@ -223,6 +233,14 @@ async function main(): Promise<boolean> {
     return false;
   }
   console.log("\nRESTORE TEST PASSED: the backup restores and holds the core tables.");
+  if (outcome.olderServerOnly > 0) {
+    console.log(
+      `\nNote: ${outcome.olderServerOnly} statement(s) were refused because this server (PostgreSQL ${targetVersion}) is older than\n` +
+        `the one the backup came from (${outcome.dumpedFrom ?? "unknown"}). They set "pg_attver", an internal option newer\n` +
+        "releases keep for each column, and hold no rows. Everything else restored without error. A real\n" +
+        "restore should go into a server at least as new as production, where these statements apply.",
+    );
+  }
   return true;
 }
 

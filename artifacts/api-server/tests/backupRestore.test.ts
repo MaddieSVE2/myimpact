@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
 
 const { send, selectRows, execute } = vi.hoisted(() => ({
   send: vi.fn(),
@@ -21,7 +21,19 @@ vi.mock("@workspace/db", () => ({
 
 import { backupAlertRecipients, backupTakenAt, newestBackup, sendBackupAlert } from "../src/jobs/databaseBackup.js";
 import { BACKUP_STALE_AFTER_MS, isBackupStale, warnIfBackupStale } from "../src/jobs/backupWatch.js";
-import { sameDatabase, scratchDatabaseUrl } from "../src/scripts/_backup-utils.js";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import path from "path";
+import { Readable } from "stream";
+import { gzipSync } from "zlib";
+import {
+  dumpVersions,
+  isOlderServerOnlyError,
+  psqlErrorMessage,
+  restoreDump,
+  sameDatabase,
+  scratchDatabaseUrl,
+} from "../src/scripts/_backup-utils.js";
 import { ADMIN_NOTIFICATION_EMAILS } from "../src/lib/adminEmails.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -83,6 +95,102 @@ describe("the database a restore test may use", () => {
     expect(sameDatabase(dev, scratchDatabaseUrl(dev, "restore_test_1"))).toBe(false);
     expect(sameDatabase(dev, "postgresql://owner:secret@ep-other-456.eu-west-2.aws.neon.tech/neondb")).toBe(false);
     expect(sameDatabase(dev, "postgresql://owner:secret@ep-cool-name-123.eu-west-2.aws.neon.tech:6543/neondb")).toBe(false);
+  });
+});
+
+describe("reading a restore's errors", () => {
+  it("reads the versions from a dump's header", () => {
+    const header = "--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version 17.12 (abc123)\n-- Dumped by pg_dump version 17.12\n\nSET x = 1;\n";
+    expect(dumpVersions(header)).toEqual({ server: "17.12", pgDump: "17.12" });
+    expect(dumpVersions("SET x = 1;")).toEqual({ server: null, pgDump: null });
+  });
+
+  it("picks out psql's error lines and nothing else", () => {
+    expect(psqlErrorMessage('ERROR:  unrecognized parameter "pg_attver"')).toBe('unrecognized parameter "pg_attver"');
+    expect(psqlErrorMessage('psql:<stdin>:412: ERROR:  relation "users" does not exist')).toBe('relation "users" does not exist');
+    expect(psqlErrorMessage("FATAL:  terminating connection")).toBe("terminating connection");
+    expect(psqlErrorMessage('LINE 1: ALTER TABLE "public"."users"')).toBeNull();
+    expect(psqlErrorMessage("psql: error: connection to server failed")).toBeNull();
+    expect(psqlErrorMessage("NOTICE:  table does not exist, skipping")).toBeNull();
+  });
+
+  it("only forgives the option an older server does not know", () => {
+    expect(isOlderServerOnlyError('unrecognized parameter "pg_attver"')).toBe(true);
+    expect(isOlderServerOnlyError('unrecognized parameter "fillfactor2"')).toBe(false);
+    expect(isOlderServerOnlyError('relation "users" does not exist')).toBe(false);
+    expect(isOlderServerOnlyError('unrecognized configuration parameter "transaction_timeout"')).toBe(false);
+  });
+
+  describe("restoreDump", () => {
+    // Stands in for psql: reads the whole dump, then writes the given lines
+    // to stderr and exits with the given code.
+    const dir = mkdtempSync(path.join(tmpdir(), "restore-test-"));
+    const fake = path.join(dir, "fake-psql.cjs");
+    writeFileSync(
+      fake,
+      `const [lines, code] = [JSON.parse(process.argv[2]), Number(process.argv[3])];
+let bytes = 0;
+process.stdin.on("data", (c) => { bytes += c.length; });
+process.stdin.on("end", () => {
+  process.stderr.write(lines.map((l) => l.replace("{bytes}", String(bytes))).join("\\n") + "\\n", () => process.exit(code));
+});`,
+    );
+    const dump =
+      "-- Dumped from database version 17.12\n-- Dumped by pg_dump version 17.12\n" + "INSERT INTO t VALUES (1);\n".repeat(5000);
+    const run = (stderrLines: string[], exitCode = 0) =>
+      restoreDump("postgres://unused/db", Readable.from([gzipSync(dump)]), [
+        process.execPath,
+        fake,
+        JSON.stringify(stderrLines),
+        String(exitCode),
+      ]);
+
+    it("counts the statements an older server refused apart from real errors", async () => {
+      const attver = 'ERROR:  unrecognized parameter "pg_attver"';
+      expect(await run([attver, attver, attver])).toEqual({
+        olderServerOnly: 3,
+        unexpected: 0,
+        firstUnexpected: null,
+        dumpedFrom: "17.12",
+      });
+    });
+
+    it("reports any other error, keeping the first as the cause", async () => {
+      const outcome = await run([
+        'ERROR:  unrecognized parameter "pg_attver"',
+        'ERROR:  relation "public.users" does not exist',
+        'LINE 1: COPY "public"."users" FROM stdin;',
+        'ERROR:  syntax error at or near "someone"',
+      ]);
+      expect(outcome).toMatchObject({
+        olderServerOnly: 1,
+        unexpected: 2,
+        firstUnexpected: 'relation "public.users" does not exist',
+      });
+    });
+
+    it("is clean when psql reports nothing", async () => {
+      expect(await run(["NOTICE:  nothing to see"])).toMatchObject({ olderServerOnly: 0, unexpected: 0, dumpedFrom: "17.12" });
+    });
+
+    it("feeds psql the whole unzipped dump", async () => {
+      const outcome = await run(["ERROR:  got {bytes} bytes"]);
+      expect(outcome.firstUnexpected).toBe(`got ${Buffer.byteLength(dump)} bytes`);
+    });
+
+    it("fails when psql itself fails", async () => {
+      await expect(run(["psql: error: connection to server failed"], 2)).rejects.toThrow(
+        /psql exited with 2: psql: error: connection to server failed/,
+      );
+    });
+
+    it("says so when psql is not installed", async () => {
+      await expect(
+        restoreDump("postgres://unused/db", Readable.from([gzipSync(dump)]), [path.join(dir, "no-such-psql")]),
+      ).rejects.toThrow(/psql is not installed here/);
+    });
+
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
   });
 });
 

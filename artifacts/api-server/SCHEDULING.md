@@ -74,10 +74,21 @@ on the development server, lists every table with its row count, checks the
 core tables arrived with rows in them, then drops the scratch database. It
 ends with `RESTORE TEST PASSED` or `RESTORE TEST FAILED` and the reason, and
 also fails when the newest backup is over 48 hours old. Nothing is written to
-disk. Name a file to test an older backup. If the scratch database cannot be
-created, make an empty database and pass it with `--database-url <url>`; it
-is emptied again afterwards. The script refuses a database that already has
-tables, and refuses to run inside the published app.
+disk. Name a file to test an older backup.
+
+Production can run a newer PostgreSQL than the development server, and a dump
+from a newer release can hold statements an older one refuses. In December
+2026 that was `ALTER TABLE … ALTER COLUMN … SET (pg_attver=…)`, an internal
+per-column option that holds no rows. The test reads every error from the
+restore: these are counted and reported in a note, and any other error fails
+the test. For a real restore, use a server at least as new as production;
+into an older one, `psql` prints these errors and carries on, so do not add
+`ON_ERROR_STOP`.
+
+If the scratch database cannot be created, make an empty database and pass it
+with `--database-url <url>`; it is emptied again afterwards. The script
+refuses a database that already has tables, and refuses to run inside the
+published app.
 
 To restore, from the workspace Shell:
 
