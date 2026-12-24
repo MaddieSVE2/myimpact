@@ -26,6 +26,7 @@ import { verifyOSCRCharityName } from "./oscr";
 import { detectVolunteerRecruitment } from "./volunteerRecruitment.js";
 import { getOverridesForAuthority, mergeOverrides } from "./charityOverrides.js";
 import { cleanupOrphanedVotes } from "./localCharityVotes.js";
+import { TEXT_MODEL, describeAiError, isModelUnavailable } from "./aiModels.js";
 
 /** Main categories to pre-map; "Custom" holds user-defined activities only. */
 export const MAIN_CATEGORIES: string[] = CATEGORIES.filter((c) => c !== "Custom");
@@ -186,7 +187,7 @@ async function generateCategoryPlaces(
   const activityDescription = CATEGORY_PROMPTS[category] ?? `${category.toLowerCase()} volunteering`;
 
   const baseParams = {
-    model: "gpt-5-mini" as const,
+    model: TEXT_MODEL,
     max_completion_tokens: 1000,
     response_format: { type: "json_object" as const },
     messages: [
@@ -223,7 +224,9 @@ Rules:
       ...baseParams,
       reasoning_effort: "low",
     } as Parameters<typeof openai.chat.completions.create>[0]);
-  } catch {
+  } catch (err) {
+    // A model the AI service does not offer fails the same way a second time.
+    if (isModelUnavailable(err)) throw err;
     completion = await openai.chat.completions.create(baseParams);
   }
 
@@ -277,15 +280,44 @@ Rules:
 }
 
 /**
+/** What one area's generation did: categories stored, categories that errored. */
+export interface GenerationOutcome {
+  stored: number;
+  failed: number;
+  /** The AI service does not offer the model, so no area can be generated. */
+  modelUnavailable: boolean;
+}
+
+/** How many areas in a row may fail outright before a sweep gives up. */
+export const SWEEP_MAX_FAILED_AREAS_IN_A_ROW = 3;
+
+/**
+ * Whether a sweep should carry on after an area. It stops when the AI service
+ * does not offer the model, or when several areas in a row stored nothing
+ * and had errors, which means the service is down and not one area. It runs
+ * again the next day either way. Returns the reason to stop, or null.
+ */
+export function sweepStopReason(outcome: GenerationOutcome, failedAreasInARow: number): string | null {
+  if (outcome.modelUnavailable) return "the AI service does not offer the model";
+  if (failedAreasInARow >= SWEEP_MAX_FAILED_AREAS_IN_A_ROW) return `${failedAreasInARow} areas in a row failed`;
+  return null;
+}
+
+/** True when an area's generation stored nothing and had errors. */
+export const areaFailedOutright = (outcome: GenerationOutcome): boolean => outcome.failed > 0 && outcome.stored === 0;
+
+/**
  * Generate and persist suggestions for every main category for one local
  * authority. Categories run sequentially to keep AI/register load gentle.
  * Marks the area "ready" when at least one category produced results, or
  * "failed" when every category errored/came back empty so a retry can be
  * triggered on the next visit.
  */
-export async function generateForAuthority(localAuthority: string, country: string): Promise<void> {
-  let anyStored = false;
-  let anyError = false;
+export async function generateForAuthority(localAuthority: string, country: string): Promise<GenerationOutcome> {
+  let stored = 0;
+  let failed = 0;
+  let firstError: unknown;
+  let modelUnavailable = false;
 
   for (const category of MAIN_CATEGORIES) {
     try {
@@ -298,12 +330,26 @@ export async function generateForAuthority(localAuthority: string, country: stri
             target: [localCharitySuggestionsTable.localAuthority, localCharitySuggestionsTable.category],
             set: { places, generatedAt: new Date() },
           });
-        anyStored = true;
+        stored++;
       }
     } catch (err) {
-      anyError = true;
-      console.error(`[premapped-charities] generation failed for ${localAuthority} / ${category}:`, err);
+      failed++;
+      firstError ??= err;
+      // Every other category would be refused the same way.
+      if (isModelUnavailable(err)) {
+        modelUnavailable = true;
+        break;
+      }
     }
+  }
+
+  // One line for the area, not one error with a stack trace per category:
+  // a full sweep while the AI service is down would otherwise write
+  // thousands of lines.
+  if (failed > 0) {
+    console.error(
+      `[premapped-charities] ${localAuthority}: ${modelUnavailable ? "stopped" : `${failed} of ${MAIN_CATEGORIES.length} categories failed`} (${describeAiError(firstError)})`,
+    );
   }
 
   // Keep previously stored rows even if this run produced nothing new.
@@ -313,17 +359,20 @@ export async function generateForAuthority(localAuthority: string, country: stri
     .where(eq(localCharitySuggestionsTable.localAuthority, localAuthority));
   const hasRows = (existing[0]?.count ?? 0) > 0;
 
-  const status = anyStored || hasRows ? "ready" : anyError ? "failed" : "ready";
+  const status = stored > 0 || hasRows ? "ready" : failed > 0 ? "failed" : "ready";
 
   await db
     .update(localCharityAreasTable)
     .set({
       status,
-      lastGeneratedAt: new Date(),
-      generationVersion: CURRENT_GENERATION_VERSION,
+      // An area with a failed category is not marked as freshly generated,
+      // so the next daily sweep tries it again and not the one a month on.
+      ...(failed === 0 ? { lastGeneratedAt: new Date(), generationVersion: CURRENT_GENERATION_VERSION } : {}),
       updatedAt: new Date(),
     })
     .where(eq(localCharityAreasTable.localAuthority, localAuthority));
+
+  return { stored, failed, modelUnavailable };
 }
 
 /** In-flight guard so concurrent requests don't kick off duplicate generations. */
@@ -435,9 +484,18 @@ export async function runPremappedRefreshSweep(): Promise<number> {
     console.log(`[premapped-charities] sweep: ${stale.length} authorities to generate`);
   }
 
-  for (const area of stale) {
+  let failedAreasInARow = 0;
+  for (const [index, area] of stale.entries()) {
     try {
-      await generateForAuthority(area.localAuthority, area.country);
+      const outcome = await generateForAuthority(area.localAuthority, area.country);
+      failedAreasInARow = areaFailedOutright(outcome) ? failedAreasInARow + 1 : 0;
+      const stop = sweepStopReason(outcome, failedAreasInARow);
+      if (stop) {
+        console.error(
+          `[premapped-charities] sweep stopped: ${stop}. ${stale.length - index - 1} area(s) left for the next sweep.`,
+        );
+        break;
+      }
     } catch (err) {
       console.error(`[premapped-charities] refresh failed for ${area.localAuthority}:`, err);
     }

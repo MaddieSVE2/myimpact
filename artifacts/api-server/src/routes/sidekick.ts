@@ -1,5 +1,6 @@
 import express, { Router } from "express";
 import { openai } from "@workspace/integrations-openai-ai-server";
+import { TEXT_MODEL, isModelUnavailable } from "../lib/aiModels.js";
 import {
   detectAudioVolume,
   ensureCompatibleFormat,
@@ -466,12 +467,12 @@ router.post(
     };
 
     let stream: AsyncIterable<unknown> & { controller: AbortController };
-    // Pass an explicit low reasoning effort so gpt-5-mini doesn't spend a
+    // Pass an explicit low reasoning effort so the model doesn't spend a
     // long time silently "thinking" before producing anything. If the
     // installed SDK / model rejects the option, retry without it so the
     // chat path still works.
     const baseParams = {
-      model: "gpt-5-mini",
+      model: TEXT_MODEL,
       max_completion_tokens: MAX_COMPLETION_TOKENS,
       messages: chatMessages,
       stream: true as const,
@@ -486,6 +487,8 @@ router.post(
         reasoning_effort: "low",
       } as Parameters<typeof openai.chat.completions.create>[0])) as typeof stream;
     } catch (err) {
+      // A model the AI service does not offer fails the same way a second time.
+      if (isModelUnavailable(err)) throw err;
       console.warn("Sidekick: reasoning_effort not accepted, retrying without it:", err);
       stream = (await openai.chat.completions.create(baseParams)) as typeof stream;
     }
@@ -584,7 +587,7 @@ router.post(
     // log only the user key, model, token counts and (future) tool-call
     // counts — never the prompt or any tool-input contents.
     const userKey = (res.locals.aiUserKey as string) ?? getUserKey(req);
-    incrementUsage(userKey, "gpt-5-mini", {
+    incrementUsage(userKey, TEXT_MODEL, {
       countDelta: 1,
       toolCalls: 0,
       inputTokens: usageInputTokens,
@@ -592,7 +595,7 @@ router.post(
     })
       .then(() => {
         console.log(
-          `[ai-usage] sidekick user_key=${userKey} model=gpt-5-mini ` +
+          `[ai-usage] sidekick user_key=${userKey} model=${TEXT_MODEL} ` +
             `input_tokens=${usageInputTokens} output_tokens=${usageOutputTokens} tool_calls=0`
         );
       })
