@@ -58,6 +58,13 @@ sync; the server validates the name on every ingest.
 | `impact_record_saved`   | member        | Successful Quick Log, photo Quick Log, or full impact-record save          | Entry/capture mode, create/update operation, bounded counts and booleans |
 | `organisation_record_shared` | member   | Successful Review & share submission from a saved personal record          | Activity count, approval mode, evidence boolean and share surface      |
 | `organisation_registration_completed` | org | Successful public organisation registration request                    | Organisation type and registration surface                            |
+| `recap_promo_clicked`   | member        | Click on the home-page 2026 recap promo notice CTA                         | `year`, `signed_in`                                                   |
+| `recap_opened`          | member        | First load of the Annual Recap story for a year                            | `year`, `show_money`, `show_journal`, `has_journal`, `skills_count`   |
+| `recap_video_exported`  | member        | Annual Recap video downloaded or shared                                    | `year`, `action`, `format`, `show_money`, `music_enabled`             |
+| `report_exported`       | member or org | Member PDF/PNG report or org PDF/CSV export downloaded                     | `format`, `surface`, `source`, optional `anonymised`                  |
+| `journal_entry_saved`   | member        | New journal reflection saved                                               | `has_prompt`, `tag_count`, `has_photo` (no free text)                 |
+| `challenge_created`     | member or org | New personal or organisation challenge created                             | `surface`, `metric`                                                   |
+| `challenge_joined`      | member        | Member joined a challenge via an invite link                               | `source`                                                              |
 
 ### What we DON'T put in `props`
 

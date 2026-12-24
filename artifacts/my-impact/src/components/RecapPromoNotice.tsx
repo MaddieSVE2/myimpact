@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { Film, ArrowRight, X } from "lucide-react";
 import { SECTION_MAX_WIDTH } from "@/lib/layout";
 import { useAuth } from "@/lib/auth-context";
+import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
 import {
   isRecapPromoActive,
   isRecapPromoDismissed,
@@ -87,6 +88,12 @@ export default function RecapPromoNotice() {
         <div className="flex items-center gap-2 flex-shrink-0 pl-12 sm:pl-0">
           <Link
             href={href}
+            onClick={() =>
+              track(ANALYTICS_EVENTS.RECAP_PROMO_CLICKED, {
+                year: PROMO_YEAR,
+                signed_in: isLoggedIn,
+              })
+            }
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-colors"
             style={{
               background: "#ffffff",

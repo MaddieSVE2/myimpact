@@ -8,6 +8,7 @@ import { OrgPromptsSection } from "@/components/OrgPromptsSection";
 import { NumberInput } from "@/components/ui/number-input";
 import { GroupAudiencePicker } from "@/components/org/GroupAudiencePicker";
 import { BASE, apiJson } from "@/lib/api";
+import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
 import { useCursorFeed, LoadMoreRecords } from "@/lib/use-cursor-feed";
 
 
@@ -167,6 +168,10 @@ function CreateChallengeForm({
       return data as { challenge: { id: string } };
     },
     onSuccess: (data) => {
+      track(ANALYTICS_EVENTS.CHALLENGE_CREATED, {
+        surface: scope === "org" ? "org" : "member",
+        goal_type: goalType,
+      });
       queryClient.invalidateQueries({ queryKey: ["challenges-mine"] });
       onCreated(data.challenge.id);
     },

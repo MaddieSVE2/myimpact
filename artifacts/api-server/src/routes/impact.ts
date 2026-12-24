@@ -38,6 +38,7 @@ import {
   defaultReportName,
 } from "../lib/contributionModel.js";
 import { repairInflatedDonations } from "../lib/donationRepair.js";
+import { inferActivitySkills } from "../lib/orgActivitySummary.js";
 import {
   type Cadence,
   isValidCadence,
@@ -1473,6 +1474,26 @@ router.get("/recap/:year", authenticate, async (req: AuthenticatedRequest, res) 
       ? { ...topSdgRaw, value: Math.round(topSdgRaw.value * 100) / 100 }
       : null;
 
+    // Infer transferable skills developed from the year's reconciled activities
+    const skillMap = new Map<string, { hours: number; activities: number }>();
+    for (const act of activityMap.values()) {
+      if (act.impactValue <= 0 && act.hours <= 0) continue;
+      for (const skill of inferActivitySkills(act.activityName, act.category)) {
+        const entry = skillMap.get(skill) ?? { hours: 0, activities: 0 };
+        entry.hours += Math.max(0, act.hours);
+        entry.activities += 1;
+        skillMap.set(skill, entry);
+      }
+    }
+    const skillsDeveloped = Array.from(skillMap.entries())
+      .map(([skill, s]) => ({
+        skill,
+        hours: Math.round(s.hours * 10) / 10,
+        activities: s.activities,
+      }))
+      .sort((a, b) => b.activities - a.activities || b.hours - a.hours)
+      .slice(0, 6);
+
     // Journal highlight — pick the longest reflection or entry text from the year
     const yearJournals = await db
       .select()
@@ -1525,6 +1546,7 @@ router.get("/recap/:year", authenticate, async (req: AuthenticatedRequest, res) 
       sdgsCount: sdgMap.size,
       topActivity,
       topSdg,
+      skillsDeveloped,
       estimateVsLogged,
       biggestSession,
       journalHighlight,
