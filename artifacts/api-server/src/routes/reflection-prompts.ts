@@ -3,6 +3,7 @@ import { openai } from "@workspace/integrations-openai-ai-server";
 import { createRateLimiter } from "../lib/rateLimiter.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { textAiQuota } from "../lib/textAiUsage.js";
+import { TEXT_MODEL } from "../lib/aiModels.js";
 
 const router = Router();
 
@@ -65,7 +66,7 @@ router.post("/questions", authenticate, reflectionRateLimit, textAiQuota, async 
 
     const completion = await openai.chat.completions.create(
       {
-        model: "gpt-5.4-mini",
+        model: TEXT_MODEL,
         // Low effort keeps latency down and stops reasoning tokens from
         // eating the completion budget before the JSON is emitted.
         reasoning_effort: "low",

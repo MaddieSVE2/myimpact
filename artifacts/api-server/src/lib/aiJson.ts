@@ -1,8 +1,10 @@
 /**
  * One JSON-mode chat completion, retried once on an empty or unparseable
- * answer. Throws if the model call itself fails twice.
+ * answer. Throws if the model call itself fails twice, or straight away
+ * when the AI service does not offer the model.
  */
 import { openai } from "@workspace/integrations-openai-ai-server";
+import { TEXT_MODEL, describeAiError, isModelUnavailable } from "./aiModels.js";
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -13,7 +15,7 @@ export async function completeJson(
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const completion = await openai.chat.completions.create({
-        model: "gpt-5-mini",
+        model: TEXT_MODEL,
         max_completion_tokens: maxCompletionTokens,
         reasoning_effort: "low",
         response_format: { type: "json_object" },
@@ -31,8 +33,8 @@ export async function completeJson(
         continue;
       }
     } catch (err) {
-      console.error(`completeJson: model call failed (attempt ${attempt + 1}):`, err);
-      if (attempt === 1) throw err;
+      console.error(`completeJson: model call failed (attempt ${attempt + 1}): ${describeAiError(err)}`);
+      if (attempt === 1 || isModelUnavailable(err)) throw err;
     }
   }
   return null;
