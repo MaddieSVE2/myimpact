@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { Trophy, Loader2, AlertCircle, CheckCircle2, LogIn } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { BASE } from "@/lib/api";
+import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
 
 
 interface ChallengePreview {
@@ -63,6 +64,9 @@ export default function ChallengeJoin() {
       return data as { challenge: { id: string } };
     },
     onSuccess: (data) => {
+      track(ANALYTICS_EVENTS.CHALLENGE_JOINED, {
+        source: "invite_link",
+      });
       queryClient.invalidateQueries({ queryKey: ["challenges-mine"] });
       setLocation(`/challenges/${data.challenge.id}`);
     },

@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { motion, AnimatePresence } from "framer-motion";
 import { BookOpen, Plus, Trash2, ArrowLeft, Sparkles, LogIn, Camera, Pencil, X, List, CalendarDays, Loader2, AlertCircle } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
 import { useToast } from "@/hooks/use-toast";
 import Attachments from "@/components/Attachments";
 import { TagEditor } from "@/components/TagEditor";
@@ -687,6 +688,11 @@ export default function Journal() {
           entryId = parseInt(saved.id, 10);
           setSavedDraftEntryId(entryId);
           setEntries(prev => [apiEntryToFeedItem(saved), ...prev.filter(item => item.id !== saved.id)]);
+          track(ANALYTICS_EVENTS.JOURNAL_ENTRY_SAVED, {
+            has_prompt: Boolean(prompt && prompt.trim()),
+            tag_count: draftTags.length,
+            has_photo: Boolean(draftPhoto),
+          });
         } else {
           const updateRes = await fetch(`${BASE}/api/journal/${entryId}`, {
             method: "PATCH",
