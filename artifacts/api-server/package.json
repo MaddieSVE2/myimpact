@@ -14,6 +14,7 @@
     "backup:prod": "tsx ./src/scripts/backup-db.ts --target prod",
     "backup:fetch": "tsx ./src/scripts/fetch-backup.ts",
     "backup:restore-test": "tsx ./src/scripts/restore-test.ts",
+    "ai:check-models": "tsx ./src/scripts/check-ai-models.ts",
     "digest:send": "tsx ./src/scripts/send-monthly-digest.ts",
     "digest:scheduled": "tsx ./src/scripts/send-monthly-digest.ts --skip-recently-sent --notify",
     "onboarding:emails": "tsx ./src/scripts/onboarding-emails.ts",

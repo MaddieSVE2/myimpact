@@ -19,6 +19,28 @@
  */
 export const TEXT_MODEL = "gpt-5.4-mini";
 
+/**
+ * The voice models, each list in the order it is tried. The first one the AI
+ * service offers is used; one it refuses is skipped until the server
+ * restarts (see withModelFallback). So a retirement moves voice on to the
+ * next name by itself, as long as Replit's AI service offers that name.
+ *
+ * Read aloud: OpenAI retires gpt-audio on 20 January 2027 and names
+ * gpt-audio-1.5 as its replacement.
+ */
+export const SPEECH_MODELS: readonly string[] = ["gpt-audio", "gpt-audio-1.5"];
+
+/**
+ * Voice notes to text: OpenAI retires gpt-4o-mini-transcribe and whisper-1
+ * on 26 February 2027 and names gpt-transcribe as their replacement.
+ * whisper-1 is second because it has long been the second opinion when the
+ * first model hears nothing in a clip that is not silent.
+ *
+ * Which of these Replit's AI service offers today is not documented:
+ * `pnpm --filter @workspace/api-server run ai:check-models` asks it.
+ */
+export const TRANSCRIBE_MODELS: readonly string[] = ["gpt-4o-mini-transcribe", "whisper-1", "gpt-transcribe"];
+
 type ApiError = { status?: unknown; code?: unknown; message?: unknown };
 
 const asApiError = (err: unknown): ApiError | null =>
@@ -51,4 +73,49 @@ export function describeAiError(err: unknown): string {
   const code = typeof e.code === "string" && e.code ? ` ${e.code}` : "";
   const message = typeof e.message === "string" ? e.message.replace(/^\d{3}\s+/, "") : "";
   return `${String(e.status)}${code}: ${message}`.trim();
+}
+
+/** Models the AI service has refused since this server started. */
+const refused = new Set<string>();
+
+/** The models of a list still worth asking, in order: all of them if every one was refused. */
+export function modelsToTry(models: readonly string[]): string[] {
+  const open = models.filter((model) => !refused.has(model));
+  return open.length > 0 ? open : [...models];
+}
+
+/** Remember that the AI service does not offer a model. Logged once per model. */
+export function noteModelRefused(model: string, err: unknown): void {
+  if (refused.has(model)) return;
+  refused.add(model);
+  console.error(
+    `[ai-models] ${model} is not offered by the AI service; skipping it until the server restarts (${describeAiError(err)})`,
+  );
+}
+
+/** For tests. */
+export function forgetRefusedModels(): void {
+  refused.clear();
+}
+
+/**
+ * Run a call with the first model of the list that the AI service offers.
+ * Only a "model not offered" refusal moves on to the next name: any other
+ * failure is thrown as it is.
+ */
+export async function withModelFallback<T>(
+  models: readonly string[],
+  call: (model: string) => Promise<T>,
+): Promise<{ value: T; model: string }> {
+  let lastRefusal: unknown;
+  for (const model of modelsToTry(models)) {
+    try {
+      return { value: await call(model), model };
+    } catch (err) {
+      if (!isModelUnavailable(err)) throw err;
+      noteModelRefused(model, err);
+      lastRefusal = err;
+    }
+  }
+  throw lastRefusal;
 }

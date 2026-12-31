@@ -207,18 +207,19 @@ export async function voiceChatStream(
   })();
 }
 
-/** Text-to-Speech using gpt-audio. */
+/** Text-to-Speech using gpt-audio (or an explicit model). */
 export async function textToSpeech(
   text: string,
   voice: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer" = "alloy",
   format: "wav" | "mp3" | "flac" | "opus" | "pcm16" = "wav",
-  voiceInstruction?: string
+  voiceInstruction?: string,
+  model: string = "gpt-audio"
 ): Promise<Buffer> {
   const systemContent = voiceInstruction
     ? `You are an assistant that performs text-to-speech. ${voiceInstruction}`
     : "You are an assistant that performs text-to-speech.";
   const response = await openai.chat.completions.create({
-    model: "gpt-audio",
+    model,
     modalities: ["text", "audio"],
     audio: { voice, format },
     messages: [

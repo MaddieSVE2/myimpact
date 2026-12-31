@@ -1,12 +1,8 @@
 import express, { Router } from "express";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { TEXT_MODEL, isModelUnavailable } from "../lib/aiModels.js";
-import {
-  detectAudioVolume,
-  ensureCompatibleFormat,
-  speechToText,
-  textToSpeech,
-} from "@workspace/integrations-openai-ai-server/audio";
+import { TEXT_MODEL, describeAiError, isModelUnavailable } from "../lib/aiModels.js";
+import { speakText, transcribeClip } from "../lib/voiceModels.js";
+import { detectAudioVolume, ensureCompatibleFormat } from "@workspace/integrations-openai-ai-server/audio";
 import { createRateLimiter } from "../lib/rateLimiter.js";
 import { recordSidekickChatFailure } from "../lib/sidekickFailureAlert.js";
 import {
@@ -731,26 +727,16 @@ router.post(
         return;
       }
 
-      // Primary transcription, with a one-shot whisper-1 fallback if the
-      // primary model returns an empty transcript for a non-silent clip.
-      let model = "gpt-4o-mini-transcribe";
-      let transcript = "";
-      try {
-        transcript = ((await speechToText(buffer, format, model)) ?? "").trim();
-      } catch (err) {
-        console.error(`[voice-usage] transcribe-error user=${userId} model=${model}:`, err);
-      }
-      if (!transcript) {
+      // The first transcription model the AI service offers, with a second
+      // one asked if the first hears nothing in this non-silent clip or
+      // fails. See voiceModels.ts.
+      const { transcript, model, attempts } = await transcribeClip(buffer, format);
+      for (const attempt of attempts) {
+        if (attempt.outcome === "transcript") continue;
         console.warn(
-          `[voice-usage] transcribe-empty user=${userId} model=${model} ` +
-            `seconds=${durationSeconds.toFixed(2)} retrying_with=whisper-1`
+          `[voice-usage] transcribe-${attempt.outcome} user=${userId} model=${attempt.model} ` +
+            `seconds=${durationSeconds.toFixed(2)}${attempt.detail ? ` (${attempt.detail})` : ""}`
         );
-        model = "whisper-1";
-        try {
-          transcript = ((await speechToText(buffer, format, model)) ?? "").trim();
-        } catch (err) {
-          console.error(`[voice-usage] transcribe-error user=${userId} model=${model}:`, err);
-        }
       }
 
       const costPence = estimateTranscribeCostPence(durationSeconds);
@@ -761,7 +747,7 @@ router.post(
       );
 
       if (!transcript) {
-        // Both models came back empty for a clip that wasn't silent — the
+        // Every model asked came back empty for a clip that wasn't silent — the
         // pipeline is broken, so refund the quota we reserved and tell the
         // client this was a transcription failure rather than user error.
         await releaseTranscribeSeconds(userId, durationSeconds).catch((e) =>
@@ -841,12 +827,12 @@ router.post("/speak", authenticate, requireOrgAiEnabled, sidekickVoiceRateLimit,
       console.warn("[voice-usage] failed to load voice accent preference:", accentErr);
     }
 
-    const audio = await textToSpeech(text, chosenVoice, "mp3", voiceInstruction);
+    const { audio, model } = await speakText(text, chosenVoice, "mp3", voiceInstruction);
 
     const costPence = estimateTtsCostPence(charCount);
     console.log(
       `[voice-usage] speak user=${userId} chars=${charCount} ` +
-        `est_cost_pence=${costPence.toFixed(4)} cap=${TTS_CHARACTERS_CAP}`
+        `est_cost_pence=${costPence.toFixed(4)} cap=${TTS_CHARACTERS_CAP} model=${model}`
     );
 
     res.setHeader("Content-Type", "audio/mpeg");
@@ -854,7 +840,7 @@ router.post("/speak", authenticate, requireOrgAiEnabled, sidekickVoiceRateLimit,
     res.setHeader("Content-Length", audio.length.toString());
     res.end(audio);
   } catch (err) {
-    console.error("Sidekick speak error:", err);
+    console.error(`Sidekick speak error: ${describeAiError(err)}`);
     if (!res.headersSent) {
       res.status(500).json({ error: "Failed to synthesise speech" });
     } else {
