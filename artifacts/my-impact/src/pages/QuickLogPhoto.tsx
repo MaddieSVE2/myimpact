@@ -15,6 +15,8 @@ import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { describeCadence } from "@/components/QuickLog";
 import { NumberInput } from "@/components/ui/number-input";
+import { AttributionQuestion } from "@/components/AttributionQuestion";
+import { othersField } from "@/lib/attribution";
 import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { BASE } from "@/lib/api";
@@ -186,6 +188,8 @@ export default function QuickLogPhoto() {
   const [description, setDescription] = useState("");
   const [analysed, setAnalysed] = useState<AnalysedActivity | null>(null);
   const [quantity, setQuantity] = useState(1);
+  // Other people who took part (0 = alone), see lib/attribution.ts.
+  const [othersCount, setOthersCount] = useState(0);
   const [describeError, setDescribeError] = useState("");
   const [analysing, setAnalysing] = useState(false);
   const [savedDescription, setSavedDescription] = useState("");
@@ -376,6 +380,7 @@ export default function QuickLogPhoto() {
         proxyYear: analysed.proxyMatch?.proxyYear ?? "",
         sdg,
         sdgColor,
+        ...othersField({ othersCount }),
       }];
       const result = await calculateImpact([], 0, customActivities);
       const saved = await saveImpact({
@@ -639,6 +644,9 @@ export default function QuickLogPhoto() {
                         data-testid="quick-log-photo-quantity"
                       />
                       <p className="text-[11px] text-muted-foreground mt-1.5">{analysed.unitLabel}</p>
+                      <div className="mt-4">
+                        <AttributionQuestion id="quick-log-photo" value={othersCount} onChange={setOthersCount} compact />
+                      </div>
                       <button
                         type="button"
                         onClick={handleSaveDescription}

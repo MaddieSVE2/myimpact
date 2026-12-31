@@ -157,7 +157,7 @@ const PILLARS = [
   {
     title: "1. Impact of activities",
     formula: "Quantity × Proxy value",
-    body: "Each activity has a proxy value sourced from the Social Value Engine, GOV.UK, or peer-reviewed UK research. Hour-based activities use the per-hour proxy; count-based activities use the per-unit proxy.",
+    body: "Each activity has a proxy value sourced from the Social Value Engine, GOV.UK, or peer-reviewed UK research. Hour-based activities use the per-hour proxy; count-based activities use the per-unit proxy. An activity done with other people has its value shared equally between everyone who took part.",
   },
   {
     title: "2. Time contributed",

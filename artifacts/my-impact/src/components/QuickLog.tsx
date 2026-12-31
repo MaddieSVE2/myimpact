@@ -19,6 +19,8 @@ import { LocationPicker, describeLocation, type ActivityLocationValue } from "@/
 import { todayIso } from "@/components/quicklog/activity-shared";
 import { joinedGroups, setTemplateGroup, useMyGroups } from "@/lib/org-groups";
 import { GroupPicker } from "@/components/org/GroupPicker";
+import { AttributionQuestion } from "@/components/AttributionQuestion";
+import { othersCountOf } from "@/lib/attribution";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -86,6 +88,11 @@ function rememberedGroup(template: RecurringTemplate): string | null {
   return (template as { sharingGroupId?: string | null }).sharingGroupId ?? null;
 }
 
+/** How many other people usually take part, as the server remembers it (0 = alone). */
+function rememberedOthers(template: Pick<RecurringTemplate, "occurrenceActivities">): number {
+  return othersCountOf((template.occurrenceActivities ?? [])[0]);
+}
+
 // One empty list for "no data yet", so memos don't recompute every render.
 const NO_ITEMS: never[] = [];
 
@@ -108,6 +115,9 @@ export function QuickLog({ onlyDue = false, variant = "default", showManageLink 
   const { data: myGroups } = useMyGroups(isLoggedIn);
   const memberGroups = joinedGroups(myGroups);
   const [promptGroup, setPromptGroup] = useState<string | null>(null);
+  // Who took part this time: the activity value is shared equally between
+  // everyone (lib/attribution.ts), and the answer is remembered for next time.
+  const [promptOthers, setPromptOthers] = useState<number>(0);
   const [editing, setEditing] = useState(false);
   const [editHours, setEditHours] = useState<number>(1);
   const [editDate, setEditDate] = useState<string>(todayIso());
@@ -151,6 +161,7 @@ export function QuickLog({ onlyDue = false, variant = "default", showManageLink 
     setEditDate((template.dueOccurrenceDate ?? new Date().toISOString()).slice(0, 10));
     setEditLocation((template.usualLocation as ActivityLocationValue | null) ?? null);
     setPromptGroup(rememberedGroup(template));
+    setPromptOthers(rememberedOthers(template));
   };
 
   /**
@@ -191,6 +202,8 @@ export function QuickLog({ onlyDue = false, variant = "default", showManageLink 
               }
             : {}),
           ...(opts?.force ? { force: true } : {}),
+          // Answers for every line of this occurrence; the server remembers it.
+          ...({ othersCount: promptOthers } as object),
         },
       });
       invalidateAfterLog();
@@ -363,6 +376,17 @@ export function QuickLog({ onlyDue = false, variant = "default", showManageLink 
                           </div>
                         </div>
                       )}
+
+                      <div className="mt-3">
+                        <AttributionQuestion
+                          key={template.id}
+                          id={`quick-log-shortcut-${template.id}`}
+                          value={promptOthers}
+                          onChange={setPromptOthers}
+                          legend="Alone or with others this time?"
+                          compact
+                        />
+                      </div>
 
                       <div className="mt-3">
                         <GroupPicker

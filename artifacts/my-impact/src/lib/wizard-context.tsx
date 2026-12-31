@@ -3,6 +3,7 @@ import { useAuth } from '@/lib/auth-context';
 import type { ImpactInput, SelectedActivity, ImpactResult } from '@workspace/api-client-react';
 import type { ActivityLocationValue } from '@/components/quicklog/LocationPicker';
 import { type ReportPeriod, isReportPeriod, defaultReportPeriod, customPeriod, calendarPeriod } from '@/lib/report-period';
+import { othersCountOf, othersField } from '@/lib/attribution';
 
 /**
  * sessionStorage key used by the Inspire page's "Log activity with this
@@ -47,6 +48,8 @@ export interface CustomActivityDetail {
   proxyYear: string;
   sdg: string;
   sdgColor: string;
+  /** Other people who took part (lib/attribution.ts). Absent or 0 = alone. */
+  othersCount?: number;
 }
 
 export interface LocationMeta {
@@ -66,6 +69,8 @@ export interface ActivitySelectionDraft {
   selectedIds: string[];
   quantities: Record<string, number>;
   hours: Record<string, number>;
+  /** Other people who took part, by activity id (lib/attribution.ts). Older drafts have none. */
+  others?: Record<string, number>;
   phase: 'select' | 'quantify';
   quantifyIndex: number;
 }
@@ -230,6 +235,7 @@ function restoreCustomActivities(result: ImpactResult | null | undefined): Custo
         proxyYear: String(b.proxyYear ?? ''),
         sdg: String(b.sdg ?? ''),
         sdgColor: String(b.sdgColor ?? ''),
+        ...othersField(b),
       };
     });
 }
@@ -623,14 +629,17 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     const selectedIds = record.activities.map(a => a.activityId);
     const quantities: Record<string, number> = {};
     const hours: Record<string, number> = {};
+    const others: Record<string, number> = {};
     for (const a of record.activities) {
       quantities[a.activityId] = a.quantity;
       hours[a.activityId] = a.hoursPerYear;
+      if (othersCountOf(a) > 0) others[a.activityId] = othersCountOf(a);
     }
     setActivitySelectionState({
       selectedIds,
       quantities,
       hours,
+      others,
       phase: 'select',
       quantifyIndex: 0,
     });
@@ -678,14 +687,17 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     const selectedIds = activities.map(a => a.activityId);
     const quantities: Record<string, number> = {};
     const hours: Record<string, number> = {};
+    const others: Record<string, number> = {};
     for (const a of activities) {
       quantities[a.activityId] = a.quantity;
       hours[a.activityId] = a.hoursPerYear;
+      if (othersCountOf(a) > 0) others[a.activityId] = othersCountOf(a);
     }
     setActivitySelectionState({
       selectedIds,
       quantities,
       hours,
+      others,
       phase: 'select',
       quantifyIndex: 0,
     });

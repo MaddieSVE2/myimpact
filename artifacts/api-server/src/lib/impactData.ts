@@ -1,4 +1,5 @@
 import { contributionRate, PERSONAL_DEV_RATE_PER_HOUR, VOLUNTEER_RATE } from "./contributionModel.js";
+import { sharedValue } from "./attribution.js";
 
 export interface Activity {
   id: string;
@@ -1022,6 +1023,8 @@ interface CustomActivityInput {
   proxyYear: string;
   sdg: string;
   sdgColor: string;
+  /** Other people who took part (lib/attribution.ts). Absent or 0 = alone. */
+  othersCount?: number;
 }
 
 /**
@@ -1124,7 +1127,9 @@ export const RESULT_EXPLANATIONS = {
 };
 
 export function calculateImpact(
-  activities: Array<{ activityId: string; quantity: number; hoursPerYear: number }>,
+  // othersCount: other people who took part. The activity value is shared
+  // equally between everyone (lib/attribution.ts); hours are not shared.
+  activities: Array<{ activityId: string; quantity: number; hoursPerYear: number; othersCount?: number }>,
   donationsGBP: number,
   additionalVolunteerHours: number,
   customActivities: CustomActivityInput[] = [],
@@ -1181,7 +1186,7 @@ export function calculateImpact(
         proxyYear: priced.proxyYear,
         sdg: activity.sdg,
         sdgColor: activity.sdgColor,
-        impactValue: Math.round(impactValue * 100) / 100,
+        ...sharedValue(impactValue, sel),
         hours: alreadyCounted ? 0 : sel.hoursPerYear,
         quantity: asTime ? 1 : sel.quantity,
         valuePerUnit: priced.valuePerUnit,
@@ -1203,6 +1208,10 @@ export function calculateImpact(
     valuePerUnit: number;
     unit: string;
     unitLabel: string;
+    /** Set when the value was shared with other people (lib/attribution.ts). */
+    othersCount?: number;
+    /** The value before sharing, when it was shared. */
+    fullImpactValue?: number;
   }>;
 
   // Process custom activities (user-typed, with SVE proxy matched by AI)
@@ -1219,7 +1228,7 @@ export function calculateImpact(
       proxyYear: ca.proxyYear,
       sdg: ca.sdg || "Good Health and Well-Being",
       sdgColor: ca.sdgColor || "#4C9F38",
-      impactValue: Math.round(impactValue * 100) / 100,
+      ...sharedValue(impactValue, ca),
       hours: ca.hoursPerYear,
       // Persist the raw pricing inputs alongside the computed value so the
       // History "edit" flow can rebuild the custom activity (and re-value it

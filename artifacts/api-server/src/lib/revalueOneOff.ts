@@ -13,6 +13,7 @@ import {
   YEARLY_PER_PERSON_ACTIVITY_IDS,
 } from "./impactData.js";
 import { extractActivityIds } from "./recordHelpers.js";
+import { othersField } from "./attribution.js";
 
 export interface RevalueRecord {
   id: number;
@@ -73,7 +74,7 @@ function activitiesOf(record: RevalueRecord) {
   return (Array.isArray(record.activitiesJson) ? record.activitiesJson : [])
     .filter((a): a is { activityId: string; quantity?: unknown; hoursPerYear?: unknown } =>
       !!a && typeof a === "object" && typeof (a as { activityId?: unknown }).activityId === "string")
-    .map((a) => ({ activityId: a.activityId, quantity: num(a.quantity), hoursPerYear: num(a.hoursPerYear) }));
+    .map((a) => ({ activityId: a.activityId, quantity: num(a.quantity), hoursPerYear: num(a.hoursPerYear), ...othersField(a) }));
 }
 
 /** Valued per person a year until November 2026, so its one-off lines are corrected too. */
@@ -98,6 +99,8 @@ function customActivitiesOf(result: Record<string, unknown>) {
         proxyYear: String(b.proxyYear ?? ""),
         sdg: String(b.sdg ?? ""),
         sdgColor: String(b.sdgColor ?? ""),
+        // Shared out between the same people as before (lib/attribution.ts).
+        ...othersField(b),
       };
     });
 }

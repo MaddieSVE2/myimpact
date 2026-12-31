@@ -84,6 +84,7 @@ const SECTIONS: CollapsibleSection[] = [
           </li>
         </ol>
         <p style={{ marginTop: 14 }}>The four pillars are reported separately so funders, employers and individuals can see exactly which kind of value is being claimed and avoid double counting.</p>
+        <p style={{ marginTop: 14 }}>When you log an activity we ask whether you did it alone or with others, and how many. If others took part, the activity's value is shared equally between everyone, so if four of you plant twelve trees, a quarter of that value counts for you. Your own hours are not shared: time contributed and personal growth are counted in full, and donations are unchanged. Entries logged before this question was added are counted as done alone.</p>
         <p style={{ marginTop: 14 }}>We update proxy values when their sources change. Each saved entry keeps the values it was calculated with.</p>
         <p style={{ marginTop: 14, fontSize: 14, color: "var(--brand-muted-text)", fontStyle: "italic" }}>
           Worked example: 50 hours of community gardening at £15/hour = £750 of impact value, plus £635.50 of contribution value (50 × £12.71), plus £750 of personal growth value (50 × £15). Total: £2,135.50 from a single activity.

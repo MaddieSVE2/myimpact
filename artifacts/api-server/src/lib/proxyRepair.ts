@@ -17,6 +17,7 @@ import { eq, sql, gt, and, asc } from "drizzle-orm";
 import { getProxyMapByTitle, type StoredProxy } from "./proxyStore.js";
 import { deflateProxyValue } from "./proxyValuation.js";
 import { retotalResult } from "./resultTotals.js";
+import { sharedValue } from "./attribution.js";
 
 interface BreakdownLike {
   activityId?: string;
@@ -34,8 +35,6 @@ interface BreakdownLike {
   unitLabel?: string;
 }
 
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function isCustomBreakdown(b: BreakdownLike): boolean {
   return b.category === "Custom" || String(b.activityId ?? "").startsWith("custom");
@@ -55,13 +54,13 @@ function repairBreakdown(b: BreakdownLike, proxy: StoredProxy): BreakdownLike | 
 
   const hours = typeof b.hours === "number" ? b.hours : 0;
   const quantity = typeof b.quantity === "number" ? b.quantity : 0;
-  const impactValue =
-    unit === "hour" ? round2(hours * valuation.valuePerUnit) : round2(quantity * valuation.valuePerUnit);
+  // A line done with other people keeps its equal share (lib/attribution.ts).
+  const fullValue = unit === "hour" ? hours * valuation.valuePerUnit : quantity * valuation.valuePerUnit;
 
   return {
     ...b,
     valuePerUnit: valuation.valuePerUnit,
-    impactValue,
+    ...sharedValue(fullValue, b),
   };
 }
 

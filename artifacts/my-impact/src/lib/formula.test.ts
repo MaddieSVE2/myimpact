@@ -20,6 +20,17 @@ describe("calcResultBreakdown", () => {
   it("is empty for entries saved without a rate", () => {
     expect(calcResultBreakdown({ hours: 10, impactValue: 100 })).toBe("");
   });
+
+  it("shows how a value was shared with the others who took part", () => {
+    expect(calcResultBreakdown({ unit: "hour", valuePerUnit: 15, hours: 4, impactValue: 15, othersCount: 3, fullImpactValue: 60 })).toBe(
+      "4 hrs × £15/hr ÷ 4 people",
+    );
+    // An amount worked back from the value uses the value before sharing.
+    expect(calcResultBreakdown({ unit: "item", unitLabel: "meals", valuePerUnit: 2.5, hours: 0, impactValue: 12.5, othersCount: 1, fullImpactValue: 25 })).toBe(
+      "10 meals × £2.50/meal ÷ 2 people",
+    );
+    expect(calcResultBreakdown({ unit: "hour", valuePerUnit: 15, hours: 4, impactValue: 60, othersCount: 0 })).toBe("4 hrs × £15/hr");
+  });
 });
 
 // A signed-out result saved before the donation fix: "donate £6 a week" was

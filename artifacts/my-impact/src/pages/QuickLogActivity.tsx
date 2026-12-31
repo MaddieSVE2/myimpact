@@ -47,6 +47,8 @@ import type { ImpactResult } from "@workspace/api-client-react";
 import { BASE } from "@/lib/api";
 import { useImpactHistorySummary } from "@/lib/impact-history-summary";
 import { customActivityHours } from "@/lib/custom-activity-hours";
+import { AttributionQuestion } from "@/components/AttributionQuestion";
+import { othersCountOf, othersField } from "@/lib/attribution";
 
 const UK_POSTCODE_RE = /^[A-Z]{1,2}[0-9][0-9A-Z]?\s?[0-9][A-Z]{2}$/i;
 
@@ -115,6 +117,8 @@ interface RecentActivityEntry {
   activity: ActivityItem;
   /** The visible quantity to pre-fill (hours for hour-unit activities). */
   usualQuantity: number;
+  /** How many other people took part last time (0 = alone). */
+  usualOthers: number;
   /** The location saved with the most recent occurrence, if any. */
   location: ActivityLocationValue | null;
   lastDate: string | null;
@@ -291,6 +295,7 @@ export default function QuickLogActivity() {
           usualQuantity: loggedInHours(item)
             ? Math.max(1, Math.round(a.hoursPerYear || a.quantity || 1))
             : Math.max(1, Math.round(a.quantity || 1)),
+          usualOthers: othersCountOf(a),
           location: r.location ?? null,
           lastDate: r.entryDate ?? null,
         });
@@ -309,6 +314,11 @@ export default function QuickLogActivity() {
   // Optional, for fundraising activities: counted pound for pound.
   const [moneyRaised, setMoneyRaised] = useState<number>(0);
   const [entryDate, setEntryDate] = useState<string>(todayIso());
+  // Other people who took part (0 = alone): the activity value is shared
+  // equally between everyone (lib/attribution.ts).
+  const [othersCount, setOthersCount] = useState<number>(0);
+  // Bumped to reset the question along with the form.
+  const [attributionKey, setAttributionKey] = useState(0);
 
   // Household habits already counted in a one-off entry in the entry's year:
   // they count once a year, so logging one again adds nothing.
@@ -404,6 +414,8 @@ export default function QuickLogActivity() {
     setSelectedActivity(entry.activity);
     setQuantity(entry.usualQuantity);
     setEntryDate(todayIso());
+    setOthersCount(entry.usualOthers);
+    setAttributionKey(k => k + 1);
     setShowDatePicker(false);
     setActivityLocation(entry.location ?? usualLocation ?? null);
     setDuplicate(null);
@@ -476,6 +488,7 @@ export default function QuickLogActivity() {
         activityId: selectedActivity.id,
         quantity: qty,
         hoursPerYear: hrs,
+        ...othersField({ othersCount }),
       }];
       description = `Quick log: ${selectedActivity.shortName}`;
       // Money raised counts pound for pound, as a typed "fundraising"
@@ -494,6 +507,8 @@ export default function QuickLogActivity() {
           proxyYear: "",
           sdg,
           sdgColor,
+          // Raised together, so shared the same way.
+          ...othersField({ othersCount }),
         }];
       }
     } else if (mode === "describe" && analysed) {
@@ -515,6 +530,7 @@ export default function QuickLogActivity() {
         proxyYear: a.proxyMatch?.proxyYear ?? "",
         sdg,
         sdgColor,
+        ...othersField({ othersCount }),
       }];
       description = `Quick log: ${analysed.name}`;
     }
@@ -690,6 +706,8 @@ export default function QuickLogActivity() {
     setPickSearch("");
     setQuantity(1);
     setEntryDate(todayIso());
+    setOthersCount(0);
+    setAttributionKey(k => k + 1);
     setShowDatePicker(false);
     setActivityLocation(null);
     setDuplicate(null);
@@ -801,7 +819,7 @@ export default function QuickLogActivity() {
         Quick Log
       </h1>
       <p className="text-sm text-muted-foreground mb-6">
-        Just did something? Quick Log what you did, how much, when and where.
+        Just did something? Quick Log what you did, how much, when, where and who with.
       </p>
 
       {challenge && (
@@ -1020,6 +1038,18 @@ export default function QuickLogActivity() {
           value={activityLocation}
           onChange={setActivityLocation}
           previous={usualLocation}
+        />
+      </div>
+
+      {/* 4 — Who took part? */}
+      <div className="bg-white border border-border rounded-xl p-5 md:p-6 mb-5">
+        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest mb-1">Step 4</p>
+        <h2 className="text-base font-display font-semibold text-foreground mb-3">Who took part?</h2>
+        <AttributionQuestion
+          key={attributionKey}
+          id="quick-log"
+          value={othersCount}
+          onChange={setOthersCount}
         />
       </div>
 
