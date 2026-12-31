@@ -2,20 +2,17 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 
 /**
- * One-shot, idempotent startup sweep making the British accent the
- * site-wide default for Sidekick's spoken replies (migration 0042).
- * Runs inside the deployed app because the production database is not
- * reachable from development. Safe to run on every boot: the ALTER is a
- * no-op once applied and the UPDATE only touches rows still on the old
- * 'neutral' default.
+ * Keeps British as the column default for Sidekick's spoken replies
+ * (migration 0035 created the column with 'neutral'). Runs inside the
+ * deployed app because the production database is not reachable from
+ * development. Safe on every boot: the ALTER is a no-op once applied.
+ *
+ * It no longer rewrites rows. From July to December 2026 it also set every
+ * user on 'neutral' to 'british' on each start, to move people off the old
+ * default. But 'neutral' is also a choice ("Standard" in Settings), so each
+ * restart undid it for everyone who had picked it. The old default was
+ * moved long ago, so a row on 'neutral' now is someone's choice.
  */
 export async function runVoiceAccentBackfill(): Promise<void> {
   await db.execute(sql`ALTER TABLE users ALTER COLUMN voice_accent SET DEFAULT 'british'`);
-  const result = await db.execute(
-    sql`UPDATE users SET voice_accent = 'british' WHERE voice_accent = 'neutral'`
-  );
-  const updated = (result as unknown as { rowCount?: number }).rowCount ?? 0;
-  if (updated > 0) {
-    console.log(`[voice-accent-backfill] set ${updated} user(s) to the British default accent`);
-  }
 }

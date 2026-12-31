@@ -18,18 +18,21 @@ import { eq, like, gt, desc, and, sql, inArray } from "drizzle-orm";
 import { randomBytes, randomUUID } from "crypto";
 import { eraseUserData } from "../lib/userDeletion.js";
 import { CURRENT_GENERATION_VERSION } from "../lib/premappedCharities.js";
+import { testOnlyRoutesEnabled } from "../lib/e2eTestMode.js";
 
 /**
- * Test-only endpoints. Mounted only when E2E_TEST_MODE=1 is set.
+ * Test-only endpoints. They answer only when E2E_TEST_MODE=1 is set and
+ * this is not a live deployment: see lib/e2eTestMode.ts.
  *
- * SECURITY: Never enable this in production. The parent index gates the
- * mount on the env var; this file performs an additional defensive check.
+ * SECURITY: these hand out sign-in tokens for any account and delete users.
+ * Start-up also removes the flag in a live deployment (index.ts); the check
+ * here is a second guard that does not depend on that.
  */
 
 const router: IRouter = Router();
 
 router.use((_req, res, next) => {
-  if (process.env.E2E_TEST_MODE !== "1") {
+  if (!testOnlyRoutesEnabled()) {
     res.status(404).json({ error: "Not found" });
     return;
   }
