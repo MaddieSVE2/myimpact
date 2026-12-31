@@ -45,7 +45,8 @@ interface ChallengeDetailResponse {
   challenge: ChallengeFull;
   progress: { total: number; target: number; percent: number };
   leaderboard: LeaderboardEntry[];
-  myContribution: LeaderboardEntry | null;
+  // The rank is null when the organisation has leaderboards switched off.
+  myContribution: (Omit<LeaderboardEntry, "rank"> & { rank: number | null }) | null;
 }
 
 function useChallenge(id: string) {

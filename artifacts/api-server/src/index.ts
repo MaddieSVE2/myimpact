@@ -3,8 +3,11 @@
 // so we initialize Sentry first and then dynamically import the rest of the
 // app inside an async bootstrap function.
 import { initSentry } from "./lib/sentry.js";
+import { dropE2eTestModeWhenLive } from "./lib/e2eTestMode.js";
 
 initSentry();
+// Before the app is loaded: several modules read the flag as they load.
+dropE2eTestModeWhenLive();
 
 async function bootstrap(): Promise<void> {
   const { default: app } = await import("./app.js");
@@ -82,7 +85,7 @@ async function bootstrap(): Promise<void> {
     seedProxies()
       .then(() => runProxyRepairSweep())
       .catch((err) => console.error("[proxy-seed] Failed (non-fatal):", err));
-    // Idempotent one-shot backfill: British is now the default Sidekick accent.
+    // Keeps British as the column default for Sidekick's accent. Changes no rows.
     runVoiceAccentBackfill().catch((err) =>
       console.error("[voice-accent-backfill] Failed (non-fatal):", err)
     );

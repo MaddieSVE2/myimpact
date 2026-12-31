@@ -85,7 +85,8 @@ router.use(cspReportRouter);
 router.use(scheduledJobsRouter);
 
 // Test-only endpoints are mounted unconditionally; the router itself
-// returns 404 for every request unless E2E_TEST_MODE=1 is set.
+// returns 404 for every request unless E2E_TEST_MODE=1 is set, and always
+// in a live deployment (lib/e2eTestMode.ts).
 router.use("/test", testOnlyRouter);
 
 export default router;

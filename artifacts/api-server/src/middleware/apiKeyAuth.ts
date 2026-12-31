@@ -1,7 +1,8 @@
 import type { Request, Response, NextFunction } from "express";
-import { db, orgApiKeysTable } from "@workspace/db";
+import { db, orgApiKeysTable, organisationsTable } from "@workspace/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { hashApiKey, isValidApiKeyFormat } from "../lib/orgApiKey.js";
+import { REVOKED_ORG_MESSAGE } from "../lib/orgSharing.js";
 
 export interface ApiKeyRequest extends Request {
   apiKey?: {
@@ -14,7 +15,8 @@ export interface ApiKeyRequest extends Request {
 
 /**
  * Authenticate a request using an `Authorization: Bearer <key>` header.
- * Updates `lastUsedAt` on success. The middleware lazily looks up the key
+ * A key stops working when it is revoked, and when its organisation is
+ * revoked or no longer exists. Updates `lastUsedAt` on success. The middleware lazily looks up the key
  * row; for rate-limiting use `apiKeyRateLimit` after this middleware.
  */
 export async function authenticateApiKey(req: ApiKeyRequest, res: Response, next: NextFunction): Promise<void> {
@@ -37,6 +39,22 @@ export async function authenticateApiKey(req: ApiKeyRequest, res: Response, next
 
   if (!row) {
     res.status(401).json({ error: "Invalid or revoked API key." });
+    return;
+  }
+
+  // A revoked organisation loses API access at once, like its dashboard
+  // (orgManager.ts). Its keys are not themselves revoked, so check the
+  // organisation on every request.
+  const org = await db.query.organisationsTable.findFirst({
+    where: eq(organisationsTable.id, row.orgId),
+    columns: { revokedAt: true },
+  });
+  if (!org) {
+    res.status(401).json({ error: "Invalid or revoked API key." });
+    return;
+  }
+  if (org.revokedAt) {
+    res.status(403).json({ error: REVOKED_ORG_MESSAGE, code: "org_revoked" });
     return;
   }
 

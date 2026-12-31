@@ -13,6 +13,7 @@ import {
 } from "@workspace/db";
 import { eq, and, inArray, gte, lte, desc, asc, sql } from "drizzle-orm";
 import { challengeProgress } from "../lib/challengeProgress.js";
+import { leaderboardView, summaryEmailLeaderboardParts } from "../lib/challengeLeaderboard.js";
 import { readPage, beforeCursor, encodeCursor, FeedPageError } from "../lib/feedPage.js";
 import { randomUUID } from "crypto";
 import crypto from "crypto";
@@ -594,7 +595,7 @@ router.get("/:id", authenticate, async (req: AuthenticatedRequest, res) => {
     }
 
     const progress = await computeProgress(challenge, participantIds);
-    const leaderboard = await attachUserDisplay(progress.leaderboard, userId);
+    const everyone = await attachUserDisplay(progress.leaderboard, userId);
 
     let orgName: string | null = null;
     let challengeLeaderboardEnabled = true;
@@ -606,7 +607,9 @@ router.get("/:id", authenticate, async (req: AuthenticatedRequest, res) => {
       challengeLeaderboardEnabled = org?.challengeLeaderboardEnabled ?? true;
     }
 
-    const me = leaderboard.find((l) => l.isMe) ?? null;
+    // With the organisation's leaderboards off, nobody else's name or
+    // figures leave the server: the page hiding the table is not enough.
+    const { leaderboard, myContribution } = leaderboardView(everyone, challengeLeaderboardEnabled);
 
     res.json({
       challenge: {
@@ -625,7 +628,7 @@ router.get("/:id", authenticate, async (req: AuthenticatedRequest, res) => {
         contributingRecordIds: progress.contributingRecordIds,
       },
       leaderboard,
-      myContribution: me,
+      myContribution,
     });
   } catch (err) {
     console.error("Get challenge error:", err);
@@ -819,6 +822,16 @@ router.post("/:id/send-summary", authenticate, async (req: AuthenticatedRequest,
 
     const topThree = leaderboard.slice(0, 3);
 
+    // The email follows the organisation's leaderboard switch too.
+    let leaderboardEnabled = true;
+    if (challenge.orgId) {
+      const org = await db.query.organisationsTable.findFirst({
+        where: eq(organisationsTable.id, challenge.orgId),
+        columns: { challengeLeaderboardEnabled: true },
+      });
+      leaderboardEnabled = org?.challengeLeaderboardEnabled ?? true;
+    }
+
     let sentCount = 0;
     let errorCount = 0;
     try {
@@ -828,25 +841,25 @@ router.post("/:id/send-summary", authenticate, async (req: AuthenticatedRequest,
           const me = leaderboard.find((l) => l.userId === user.id);
           const greeting = user.displayName?.trim() || "there";
           const goalLine = `Together you reached ${formatVal(progress.total)} of a ${formatVal(progress.target)} target (${progress.percent}%).`;
-          const myLine = me
-            ? `<p style="margin:8px 0 16px;color:#374151;font-size:14px;">Your contribution: <strong>${formatVal(me.contribution)}</strong> — ranked #${me.rank} of ${leaderboard.length}.</p>`
-            : "";
           const podium = topThree
             .map((p, idx) => {
               const medal = idx === 0 ? "🥇" : idx === 1 ? "🥈" : "🥉";
               return `<li style="padding:6px 0;color:#213547;font-size:14px;">${medal} <strong>${escHtml(p.displayName.replace(/ \(you\)$/, ""))}</strong> — ${formatVal(p.contribution)}</li>`;
             })
             .join("");
+          const { myLine, podiumBlock } = summaryEmailLeaderboardParts({
+            enabled: leaderboardEnabled,
+            me: me ? { contribution: formatVal(me.contribution), rank: me.rank } : null,
+            participantCount: leaderboard.length,
+            podiumItems: podium,
+          });
           const html = `
             <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:32px 24px;background:#f9f9f9;border-radius:8px;">
               <h2 style="color:#213547;margin-top:0;">"${escHtml(challenge.name)}" has wrapped up</h2>
               <p style="color:#374151;font-size:14px;">Hi ${escHtml(greeting)},</p>
               <p style="color:#374151;font-size:14px;line-height:1.5;">${escHtml(goalLine)}</p>
               ${myLine}
-              <div style="background:white;border-radius:8px;padding:16px 20px;margin:16px 0;">
-                <p style="margin:0 0 8px;color:#6b7280;font-size:12px;text-transform:uppercase;letter-spacing:0.5px;font-weight:600;">Top contributors</p>
-                <ul style="list-style:none;padding:0;margin:0;">${podium || '<li style="color:#9ca3af;font-size:13px;">No contributions recorded.</li>'}</ul>
-              </div>
+              ${podiumBlock}
               <p style="color:#9ca3af;font-size:12px;margin-top:24px;">Thanks for taking part. — My Impact</p>
             </div>
           `;
