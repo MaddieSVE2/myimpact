@@ -57,6 +57,16 @@ const { client, fromEmail } = await getUncachableResendClient("organisation");
 
 Use `internal` for alerts to the team; those never get the reply inbox.
 
+A job that emails many people sends through a pacer (`src/lib/emailPacing.ts`),
+never a batch at once. Resend allows 10 requests a second and refuses the
+rest. The pacer starts 5 a second, tries again after a refusal, and reports
+an address Resend will never accept as `refused` so the job can skip it:
+
+```ts
+const pacer = createEmailPacer();
+const outcome = await pacer.send(() => client.emails.send({ from: fromEmail, to, subject, html }));
+```
+
 ## Activity reminders
 
 `activity-reminders` (see SCHEDULING.md) emails members on the morning a

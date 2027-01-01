@@ -1,7 +1,8 @@
 /**
  * The monthly "anything to add?" job against a fake database and a fake
  * Resend: that it sends nothing until switched on, that a test goes only to
- * the listed accounts, and that nobody is emailed twice in a month.
+ * the listed accounts, that nobody is emailed twice in a month, and that it
+ * sends one email at a time and copes with Resend refusing some.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -17,6 +18,11 @@ const state = vi.hoisted(() => ({
   sends: [] as Row[],
   categories: [] as string[],
   failFor: [] as string[],
+  /** Errors Resend answers with, per address, one for each try in turn. */
+  errorsFor: {} as Record<string, Row[]>,
+  /** The most sends that were ever under way at the same moment. */
+  inFlight: 0,
+  maxInFlight: 0,
   userSelects: 0,
 }));
 
@@ -72,6 +78,11 @@ vi.mock("../src/lib/resend.js", () => ({
         emails: {
           send: async (payload: Row) => {
             state.sends.push(payload);
+            state.maxInFlight = Math.max(state.maxInFlight, ++state.inFlight);
+            await Promise.resolve();
+            state.inFlight--;
+            const queued = state.errorsFor[String(payload.to)]?.shift();
+            if (queued) return { data: null, error: queued };
             return state.failFor.includes(String(payload.to))
               ? { data: null, error: { name: "application_error", message: "Resend is down" } }
               : { data: { id: "re_1" }, error: null };
@@ -82,7 +93,20 @@ vi.mock("../src/lib/resend.js", () => ({
   },
 }));
 
+// The real pacing and retries, without the waiting.
+vi.mock("../src/lib/emailPacing.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/lib/emailPacing.js")>();
+  return { ...real, createEmailPacer: () => real.createEmailPacer({ sleep: async () => {} }) };
+});
+
 import { runMonthlyActivityPrompt } from "../src/jobs/monthlyActivityPrompt.js";
+import { RETRY_WAITS_MS } from "../src/lib/emailPacing.js";
+
+const RATE_LIMITED = {
+  name: "rate_limit_exceeded",
+  statusCode: 429,
+  message: "Too many requests. You can only make 10 requests per second.",
+};
 
 const user = (id: string, email: string, extra: Row = {}) => ({
   id,
@@ -103,6 +127,9 @@ beforeEach(() => {
   state.sends = [];
   state.categories = [];
   state.failFor = [];
+  state.errorsFor = {};
+  state.inFlight = 0;
+  state.maxInFlight = 0;
   state.userSelects = 0;
   process.env.APP_URL = "https://myimpact.uk";
   process.env.SESSION_SECRET ||= "test-secret-for-unsubscribe-tokens";
@@ -195,10 +222,42 @@ describe("a live run (EMAIL_MONTHLY_PROMPT_LIVE=true)", () => {
     expect(state.sends.map((s) => s.to)).toEqual(["ok@example.org"]);
   });
 
-  it("gives the month back when a send fails, and reports the failure so the run is retried", async () => {
+  it("sends one email at a time, never a batch at once", async () => {
+    state.users = Array.from({ length: 30 }, (_, i) => user(`u${i}`, `member${i}@example.org`));
+    expect(await runMonthlyActivityPrompt([])).toBe(true);
+    expect(state.sends).toHaveLength(30);
+    expect(state.maxInFlight).toBe(1);
+  });
+
+  it("tries again when Resend says too many requests, and keeps the claim once it is sent", async () => {
+    state.errorsFor = { "jo@example.org": [RATE_LIMITED, RATE_LIMITED] };
+    expect(await runMonthlyActivityPrompt([])).toBe(true);
+    expect(state.sends.filter((s) => s.to === "jo@example.org")).toHaveLength(3);
+    expect(state.sends.filter((s) => s.to === "sam@example.org")).toHaveLength(1);
+    // Claimed once each and never released.
+    expect(state.updates.map((u) => u.userId).sort()).toEqual(["u1", "u2"]);
+  });
+
+  it("skips an address Resend will never accept, without failing the run or asking again today", async () => {
+    state.errorsFor = {
+      "jo@example.org": [
+        { name: "validation_error", statusCode: 422, message: "Invalid `to` field. Please use our testing email address." },
+      ],
+    };
+    expect(await runMonthlyActivityPrompt([])).toBe(true);
+    expect(state.sends.filter((s) => s.to === "jo@example.org")).toHaveLength(1);
+    expect(state.sends.filter((s) => s.to === "sam@example.org")).toHaveLength(1);
+    // The claim is kept, so a second run today leaves them alone.
+    const forJo = state.updates.filter((u) => u.userId === "u1");
+    expect(forJo).toHaveLength(1);
+    expect(forJo[0]!.values.lastActivityPromptSentAt).toBeInstanceOf(Date);
+  });
+
+  it("gives the month back when a send keeps failing, and reports the failure so the run is retried", async () => {
     state.failFor = ["jo@example.org"];
     expect(await runMonthlyActivityPrompt([])).toBe(false);
-    expect(state.sends.map((s) => s.to).sort()).toEqual(["jo@example.org", "sam@example.org"]);
+    expect(state.sends.filter((s) => s.to === "jo@example.org")).toHaveLength(RETRY_WAITS_MS.length + 1);
+    expect(state.sends.filter((s) => s.to === "sam@example.org")).toHaveLength(1);
     const forJo = state.updates.filter((u) => u.userId === "u1").map((u) => u.values.lastActivityPromptSentAt);
     // Claimed, then released back to what it was (never sent).
     expect(forJo).toHaveLength(2);
