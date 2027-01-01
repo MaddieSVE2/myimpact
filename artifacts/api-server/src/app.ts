@@ -8,6 +8,7 @@ import { resendWebhookHandler, resendWebhookRawParser } from "./routes/resend-we
 import { Sentry, isSentryEnabled } from "./lib/sentry.js";
 import { isTrustedInternalSsrRequest } from "./lib/internalSsrRequest.js";
 import { FeedPageError } from "./lib/feedPage.js";
+import { badRequestHandler } from "./lib/badRequest.js";
 
 const app: Express = express();
 
@@ -68,6 +69,10 @@ const globalApiRateLimit = createRateLimiter({
 });
 
 app.use("/api", globalApiRateLimit, router);
+
+// A malformed request is the sender's mistake: answer 400 here, before
+// Sentry's handler, so it is not reported as a server error.
+app.use(badRequestHandler);
 
 if (isSentryEnabled()) {
   Sentry.setupExpressErrorHandler(app);
