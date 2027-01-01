@@ -87,3 +87,16 @@ export async function signInAsPersona(
   // Reload so the React auth context picks up the new mi_session cookie.
   await page.goto("/history");
 }
+
+/**
+ * History lists one year at a time and opens on the current year. In a new
+ * year the app also offers to roll last year's report forward, in a modal that
+ * covers the page. A test whose records are dated in a fixed year calls this
+ * before it opens History, so it still finds them once that year has ended.
+ */
+export async function pinHistoryYear(page: Page, year: number): Promise<void> {
+  await page.addInitScript((pinned) => {
+    window.localStorage.setItem("mi_history_year", String(pinned));
+    window.sessionStorage.setItem("mi_year_rollover_dismissed_at", new Date().toISOString());
+  }, year);
+}

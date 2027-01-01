@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TestApi, uniqueEmail } from "../helpers/api";
-import { signInWithMagicLink } from "../helpers/auth";
+import { pinHistoryYear, signInWithMagicLink } from "../helpers/auth";
 
 /**
  * Spec 21 — History twin-dedupe + "Shared with X" badge.
@@ -103,6 +103,7 @@ test.describe("Spec 21 — History twin-dedupe and Shared-with badge", () => {
       expect(record.sharedWith?.orgId).toBe(orgId);
 
       // ── 4. UI: the badge renders and only one card exists in History ─────
+      await pinHistoryYear(page, 2026);
       await page.goto("/history");
 
       // Wait for at least one history card to load.

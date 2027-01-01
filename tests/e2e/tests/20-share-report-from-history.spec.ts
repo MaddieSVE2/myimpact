@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TestApi, uniqueEmail } from "../helpers/api";
-import { signInWithMagicLink } from "../helpers/auth";
+import { pinHistoryYear, signInWithMagicLink } from "../helpers/auth";
 
 /**
  * Spec 20 — deferred "Review & share" of a saved Full Impact Report.
@@ -58,6 +58,7 @@ test.describe("Spec 20 — share a saved report from History", () => {
       const reportId = String(saved.id);
 
       // History exposes the deferred entry point on the qualifying report.
+      await pinHistoryYear(page, 2026);
       await page.goto("/history");
       const shareLink = page.getByTestId(`link-share-report-${reportId}`);
       await expect(shareLink).toBeVisible({ timeout: 15_000 });
@@ -134,6 +135,7 @@ test.describe("Spec 20 — share a saved report from History", () => {
       expect(twinId, "twinId should be a number from record.id").toBeTruthy();
 
       // History: "Shared with" badge must be visible; "Review & share" must be hidden.
+      await pinHistoryYear(page, 2026);
       await page.goto("/history");
       const badge = page.getByTestId(`badge-shared-with-${reportId}`);
       await expect(badge).toBeVisible({ timeout: 15_000 });
