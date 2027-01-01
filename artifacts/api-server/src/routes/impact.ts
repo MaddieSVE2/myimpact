@@ -11,6 +11,7 @@ import { getVerifiedTotalsForOrg } from "./org.js";
 import { currentContributorCount, getOrgSharingContext, sharedRecordsCondition, recordInSharedWindow, onlyThisOrgsSubmissionsCondition, notOrgTwinCondition, startOfActivityDay, REVOKED_ORG_MESSAGE } from "../lib/orgSharing.js";
 import { ACTIVITIES, CATEGORIES, calculateImpact, ONE_OFF_KINDS } from "../lib/impactData.js";
 import { authenticate, type AuthenticatedRequest } from "../middleware/authenticate.js";
+import { withDefaults } from "../lib/badRequest.js";
 import { calculateStreak } from "../lib/streak.js";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { buildImpactDocument, parsePdfData } from "../lib/impactPdf.js";
@@ -73,7 +74,9 @@ router.get("/activities", (_req, res) => {
 });
 
 router.post("/calculate", (req, res) => {
-  const body = CalculateImpactBody.parse(req.body);
+  // The schema asks for a description, but nothing here reads it, so a
+  // request without one (an older saved draft, say) is still valued.
+  const body = CalculateImpactBody.parse(withDefaults(req.body, { description: "" }));
   // Preview only (it is not signed in): the client says whether this is a
   // one-off entry and which household habits it already counted this year.
   // /save values it again from the database.

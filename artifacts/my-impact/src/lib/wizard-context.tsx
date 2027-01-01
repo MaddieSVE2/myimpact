@@ -381,7 +381,8 @@ function getInitialState(): { state: WizardState; hasDraft: boolean } {
             : {},
         careerBreak: draft.careerBreak ?? hadLegacyCareerBreak,
         situations,
-        input: draft.input ?? defaultInput,
+        // A draft from an older version may lack a field the server insists on.
+        input: { ...defaultInput, ...(draft.input ?? {}) },
         customActivities: draft.customActivities ?? [],
         result: null,
         activitySelection: draft.activitySelection ?? defaultActivitySelection,
