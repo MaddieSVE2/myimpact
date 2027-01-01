@@ -3,7 +3,6 @@ import { useAuth } from '@/lib/auth-context';
 import type { ImpactInput, SelectedActivity, ImpactResult } from '@workspace/api-client-react';
 import type { ActivityLocationValue } from '@/components/quicklog/LocationPicker';
 import { type ReportPeriod, isReportPeriod, defaultReportPeriod, customPeriod, calendarPeriod } from '@/lib/report-period';
-import { othersCountOf, othersField } from '@/lib/attribution';
 
 /**
  * sessionStorage key used by the Inspire page's "Log activity with this
@@ -235,7 +234,9 @@ function restoreCustomActivities(result: ImpactResult | null | undefined): Custo
         proxyYear: String(b.proxyYear ?? ''),
         sdg: String(b.sdg ?? ''),
         sdgColor: String(b.sdgColor ?? ''),
-        ...othersField(b),
+        // Carried as stored: the screens and the server read it with lib/attribution.ts,
+        // which this file does not import so that it stays out of the first bundle.
+        othersCount: b.othersCount as number | undefined,
       };
     });
 }
@@ -633,7 +634,8 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     for (const a of record.activities) {
       quantities[a.activityId] = a.quantity;
       hours[a.activityId] = a.hoursPerYear;
-      if (othersCountOf(a) > 0) others[a.activityId] = othersCountOf(a);
+      const withOthers = (a as { othersCount?: number }).othersCount;
+      if (withOthers) others[a.activityId] = withOthers;
     }
     setActivitySelectionState({
       selectedIds,
@@ -691,7 +693,8 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     for (const a of activities) {
       quantities[a.activityId] = a.quantity;
       hours[a.activityId] = a.hoursPerYear;
-      if (othersCountOf(a) > 0) others[a.activityId] = othersCountOf(a);
+      const withOthers = (a as { othersCount?: number }).othersCount;
+      if (withOthers) others[a.activityId] = withOthers;
     }
     setActivitySelectionState({
       selectedIds,

@@ -1,7 +1,7 @@
 {
   "$comment": "Gzipped-size budgets for artifacts/my-impact JS chunks, enforced by scripts/check-bundle-size.mjs (pnpm size). Sizes in KiB (gzip). Patterns are matched against chunk filenames without the content hash. First matching pattern wins; 'default' applies to everything else. Tighten after deliberate optimisations; document any loosening in the PR.",
   "chunks": [
-    { "pattern": "^index$", "maxKiB": 225, "note": "main entry + shared vendor (React, wouter, tanstack-query, UI kit)" },
+    { "pattern": "^index$", "maxKiB": 226, "note": "main entry + shared vendor (React, wouter, tanstack-query, UI kit). Raised from 225 in January 2027: it was at 224.9, and the wizard state now carries who took part in each activity" },
     { "pattern": "^orgPdfWorker", "maxKiB": 185, "note": "org PDF export web worker (jspdf)" },
     { "pattern": "^org-export", "maxKiB": 160, "note": "shared org export pipeline" },
     { "pattern": "^generateCategoricalChart", "maxKiB": 115, "note": "recharts core, lazy-loaded with charts" },
