@@ -20,15 +20,20 @@
  *   --notify-email <addr>     Override the notify recipient.
  *   --dry-run                 Build payloads and log results without
  *                             calling Resend or updating users.
- *   --batch-size <n>          Number of emails per Resend batch (default 25).
- *   --batch-delay-ms <n>      Delay between batches (default 1000ms).
  *   --user-email <addr>       Send to a single user only — useful for
  *                             test runs.
+ *
+ * Emails go out one at a time at a steady rate (lib/emailPacing.ts), under
+ * Resend's limit. If any email still fails, the run reports a failure so the
+ * scheduler tries again later; with --skip-recently-sent the retry only
+ * emails the people who were missed. An address Resend will never accept is
+ * counted as skipped and does not fail the run.
  */
 import { db, usersTable, impactRecordsTable } from "@workspace/db";
 import { eq, and, sql, inArray, isNotNull } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { getUncachableResendClient } from "../lib/resend.js";
+import { createEmailPacer } from "../lib/emailPacing.js";
 import { sendPushSafely } from "../lib/push.js";
 import { isDemoOrSyntheticEmail } from "../lib/demoAccounts.js";
 import {
@@ -47,8 +52,6 @@ interface Options {
   dryRun: boolean;
   notify: boolean;
   notifyEmail?: string;
-  batchSize: number;
-  batchDelayMs: number;
   singleUserEmail?: string;
 }
 
@@ -80,16 +83,6 @@ function parseStringArg(args: string[], name: string): string | undefined {
   return args[idx + 1];
 }
 
-function parseIntArg(args: string[], name: string, fallback: number): number {
-  const raw = parseStringArg(args, name);
-  if (raw === undefined) return fallback;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 0) {
-    throw new Error(`${name} expects a non-negative integer, got "${raw}".`);
-  }
-  return n;
-}
-
 async function ensureUnsubscribeToken(userId: string, existing: string | null): Promise<string> {
   if (existing) return existing;
   const token = randomBytes(24).toString("hex");
@@ -99,45 +92,6 @@ async function ensureUnsubscribeToken(userId: string, existing: string | null): 
     .where(eq(usersTable.id, userId))
     .returning({ unsubscribeToken: usersTable.unsubscribeToken });
   return updated?.unsubscribeToken ?? token;
-}
-
-/**
- * Fire-and-retry-once helper around Resend.emails.send to absorb transient
- * 5xx / network blips without aborting the whole batch.
- */
-async function sendWithRetry(
-  client: Awaited<ReturnType<typeof getUncachableResendClient>>["client"],
-  fromEmail: string,
-  to: string,
-  subject: string,
-  html: string,
-  text: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const { error } = await client.emails.send({
-        from: fromEmail,
-        to,
-        subject,
-        html,
-        text,
-      });
-      if (!error) return { ok: true };
-      const msg = typeof error === "string" ? error : JSON.stringify(error);
-      if (attempt === 2) return { ok: false, error: msg };
-      await sleep(800);
-    } catch (err) {
-      if (attempt === 2) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-      await sleep(800);
-    }
-  }
-  return { ok: false, error: "exhausted retries" };
-}
-
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
 }
 
 async function loadEligibleUsers(opts: Options, monthStart: Date) {
@@ -243,7 +197,7 @@ async function dispatchDigests(opts: Options) {
     `      ${dispatchable.length} user(s) have activity in ${monthLabel}; ${skippedNoActivity} skipped (no activity).`,
   );
 
-  console.log(`\n[3/3] Sending digests in batches of ${opts.batchSize}${opts.dryRun ? " (DRY RUN)" : ""}...`);
+  console.log(`\n[3/3] Sending digests${opts.dryRun ? " (DRY RUN)" : ""}...`);
 
   const results: SendResult[] = [];
   // Pre-record skipped-no-activity users so the summary reflects the full set.
@@ -263,82 +217,85 @@ async function dispatchDigests(opts: Options) {
 
   const { client, fromEmail } = await getUncachableResendClient("monthly-digest");
 
-  for (let i = 0; i < dispatchable.length; i += opts.batchSize) {
-    const batch = dispatchable.slice(i, i + opts.batchSize);
-    const batchNum = Math.floor(i / opts.batchSize) + 1;
-    console.log(`      Batch ${batchNum}: ${batch.length} email(s)`);
+  const pacer = createEmailPacer();
 
-    await Promise.all(
-      batch.map(async ({ user, payload }) => {
-        try {
-          const unsubscribeToken = await ensureUnsubscribeToken(user.id, user.unsubscribeToken);
-          const unsubscribeUrl = `${appUrl}/api/auth/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`;
-          const greetingName = (user.displayName?.trim() || user.email.split("@")[0] || "there").trim();
+  for (const { user, payload } of dispatchable) {
+    try {
+      const unsubscribeToken = await ensureUnsubscribeToken(user.id, user.unsubscribeToken);
+      const unsubscribeUrl = `${appUrl}/api/auth/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`;
+      const greetingName = (user.displayName?.trim() || user.email.split("@")[0] || "there").trim();
 
-          const html = buildDigestEmail({
-            payload,
-            appUrl,
-            unsubscribeUrl,
-            greetingName,
-          });
-          const text = buildDigestPlainText({
-            payload,
-            appUrl,
-            unsubscribeUrl,
-            greetingName,
-          });
-          const subject = buildDigestSubject(payload);
+      const html = buildDigestEmail({
+        payload,
+        appUrl,
+        unsubscribeUrl,
+        greetingName,
+      });
+      const text = buildDigestPlainText({
+        payload,
+        appUrl,
+        unsubscribeUrl,
+        greetingName,
+      });
+      const subject = buildDigestSubject(payload);
 
-          if (opts.dryRun) {
-            console.log(`      [dry-run] would send to ${user.email} — ${subject}`);
-            results.push({ userId: user.id, email: user.email, status: "sent", monthLabel });
-            return;
-          }
+      if (opts.dryRun) {
+        console.log(`      [dry-run] would send to ${user.email} — ${subject}`);
+        results.push({ userId: user.id, email: user.email, status: "sent", monthLabel });
+        continue;
+      }
 
-          const send = await sendWithRetry(client, fromEmail, user.email, subject, html, text);
-          if (!send.ok) {
-            console.error(`      ✗ ${user.email}: ${send.error}`);
-            results.push({
-              userId: user.id,
-              email: user.email,
-              status: "failed",
-              reason: send.error,
-              monthLabel,
-            });
-            return;
-          }
+      const send = await pacer.send(() =>
+        client.emails.send({ from: fromEmail, to: user.email, subject, html, text }),
+      );
+      if (send.status === "refused") {
+        console.warn(`      - ${user.email}: address refused by Resend, skipped: ${send.error}`);
+        results.push({
+          userId: user.id,
+          email: user.email,
+          status: "skipped",
+          reason: `address refused by Resend: ${send.error}`,
+          monthLabel,
+        });
+        continue;
+      }
+      if (send.status === "failed") {
+        console.error(`      ✗ ${user.email}: ${send.error}`);
+        results.push({
+          userId: user.id,
+          email: user.email,
+          status: "failed",
+          reason: send.error,
+          monthLabel,
+        });
+        continue;
+      }
 
-          await db
-            .update(usersTable)
-            .set({ lastDigestSentAt: sql`now()` })
-            .where(eq(usersTable.id, user.id));
-          console.log(`      ✓ ${user.email}`);
-          // Best-effort push nudge that the recap is ready. Honours the
-          // user's "monthlyDigest" push toggle and pause window.
-          await sendPushSafely(user.id, {
-            title: `Your ${monthLabel} recap is ready`,
-            body: `Tap to see your hours, social value, and milestones for ${monthLabel}.`,
-            url: "/recap",
-            type: "monthlyDigest",
-            tag: `digest-${user.id}-${monthLabel.replace(/\s+/g, "-")}`,
-          });
-          results.push({ userId: user.id, email: user.email, status: "sent", monthLabel });
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err);
-          console.error(`      ✗ ${user.email}: ${reason}`);
-          results.push({
-            userId: user.id,
-            email: user.email,
-            status: "failed",
-            reason,
-            monthLabel,
-          });
-        }
-      }),
-    );
-
-    if (i + opts.batchSize < dispatchable.length && opts.batchDelayMs > 0) {
-      await sleep(opts.batchDelayMs);
+      await db
+        .update(usersTable)
+        .set({ lastDigestSentAt: sql`now()` })
+        .where(eq(usersTable.id, user.id));
+      console.log(`      ✓ ${user.email}`);
+      // Best-effort push nudge that the recap is ready. Honours the
+      // user's "monthlyDigest" push toggle and pause window.
+      await sendPushSafely(user.id, {
+        title: `Your ${monthLabel} recap is ready`,
+        body: `Tap to see your hours, social value, and milestones for ${monthLabel}.`,
+        url: "/recap",
+        type: "monthlyDigest",
+        tag: `digest-${user.id}-${monthLabel.replace(/\s+/g, "-")}`,
+      });
+      results.push({ userId: user.id, email: user.email, status: "sent", monthLabel });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      console.error(`      ✗ ${user.email}: ${reason}`);
+      results.push({
+        userId: user.id,
+        email: user.email,
+        status: "failed",
+        reason,
+        monthLabel,
+      });
     }
   }
 
@@ -432,20 +389,20 @@ export async function runMonthlyDigest(args: string[]): Promise<boolean> {
     dryRun: argSet.has("--dry-run"),
     notify: argSet.has("--notify"),
     notifyEmail: parseStringArg(argv, "--notify-email"),
-    batchSize: parseIntArg(argv, "--batch-size", 25) || 25,
-    batchDelayMs: parseIntArg(argv, "--batch-delay-ms", 1000),
     singleUserEmail: parseStringArg(argv, "--user-email"),
   };
 
   let results: SendResult[] = [];
   let monthLabel = "";
   let runError: unknown = null;
+  let failedSends = 0;
 
   try {
     const out = await dispatchDigests(opts);
     results = out.results;
     monthLabel = out.monthLabel;
     const { sent, skipped, failed } = summariseResults(results);
+    failedSends = failed;
     console.log(
       `\nDigest run complete: ${sent} sent, ${skipped} skipped, ${failed} failed.`,
     );
@@ -457,7 +414,8 @@ export async function runMonthlyDigest(args: string[]): Promise<boolean> {
   await maybeNotifyOperator(opts, results, monthLabel || previousMonthRange().monthLabel, runError);
 
   if (runError) throw runError;
-  return true;
+  // A failed email makes the run a failure, so the scheduler tries again.
+  return failedSends === 0;
 }
 
 // Suppress unused-import lints for helpers retained for future expansion.

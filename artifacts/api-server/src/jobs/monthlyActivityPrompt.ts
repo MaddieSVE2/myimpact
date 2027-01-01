@@ -12,20 +12,23 @@
  * emails anyone twice in a month. Test runs claim nothing, so they can be
  * repeated.
  *
+ * Emails go out one at a time at a steady rate (lib/emailPacing.ts), under
+ * Resend's limit. A member whose email still fails gets the month back, and
+ * the run reports a failure so the scheduler tries again. An address Resend
+ * will never accept is logged and skipped, and does not fail the run.
+ *
  * Flags:
  *   --dry-run   Log who would be emailed without claiming or sending.
  */
 import { db, usersTable, emailSuppressionsTable } from "@workspace/db";
 import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { getUncachableResendClient } from "../lib/resend.js";
+import { createEmailPacer, type SendOutcome } from "../lib/emailPacing.js";
 import { isDemoOrSyntheticEmail } from "../lib/demoAccounts.js";
 import { activityInboxAddress, activityInboxLive } from "../lib/emailActivity.js";
 import { decidePrompt, monthlyPromptSettings } from "../lib/monthlyPrompt.js";
 import { buildMonthlyPromptEmail, promptMonth } from "../lib/monthlyPromptEmail.js";
 import { buildOneClickUnsubscribeUrl, buildUnsubscribeUrl } from "../lib/unsubscribeToken.js";
-
-const BATCH_SIZE = 25;
-const BATCH_DELAY_MS = 1000;
 
 function getAppUrl(): string {
   const appUrl =
@@ -85,65 +88,73 @@ export async function runMonthlyActivityPrompt(args: string[]): Promise<boolean>
   // A reply is only invited when the activity inbox reads members' emails.
   const inbox = activityInboxLive() ? activityInboxAddress() : null;
   const { client, fromEmail } = await getUncachableResendClient("monthly-prompt");
+  const pacer = createEmailPacer();
   let sent = 0;
   let errors = 0;
+  let refused = 0;
 
-  for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
-    if (i > 0) await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
-    await Promise.all(
-      recipients.slice(i, i + BATCH_SIZE).map(async (user) => {
-        if (dryRun) {
-          console.log(`[monthly-activity-prompt] [dry-run] ${user.email}`);
-          return;
-        }
-        // Claim this month for them; a concurrent or repeated run claims
-        // nothing and sends nothing.
-        if (settings.live) {
-          const claimed = await db
-            .update(usersTable)
-            .set({ lastActivityPromptSentAt: now })
-            .where(
-              and(
-                eq(usersTable.id, user.id),
-                or(isNull(usersTable.lastActivityPromptSentAt), lt(usersTable.lastActivityPromptSentAt, monthStart)),
-              ),
-            )
-            .returning({ id: usersTable.id });
-          if (claimed.length === 0) return;
-        }
-        try {
-          const locale = user.locale === "cy" ? "cy" : "en";
-          const email = buildMonthlyPromptEmail({
-            displayName: user.displayName,
-            appUrl,
-            locale,
-            month: promptMonth(now, locale),
-            canReply: !!inbox,
-            unsubscribeUrl: buildUnsubscribeUrl(appUrl, user.id, "monthly-prompt"),
-          });
-          const oneClick = buildOneClickUnsubscribeUrl(appUrl, user.id, "monthly-prompt");
-          const { error } = await client.emails.send({
-            from: fromEmail,
-            to: user.email,
-            // A reply goes to the activity inbox, which reads and logs it.
-            ...(inbox ? { replyTo: inbox } : {}),
-            ...email,
-            headers: { "List-Unsubscribe": `<${oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
-          });
-          if (error) throw new Error(error.message);
-          sent++;
-        } catch (err) {
-          errors++;
-          console.error(`[monthly-activity-prompt] ${user.id}: send failed, releasing the claim:`, err);
-          // Give the month back so the next run tries again.
-          if (settings.live) {
-            await db.update(usersTable).set({ lastActivityPromptSentAt: user.lastSentAt }).where(eq(usersTable.id, user.id));
-          }
-        }
-      }),
-    );
+  for (const user of recipients) {
+    if (dryRun) {
+      console.log(`[monthly-activity-prompt] [dry-run] ${user.email}`);
+      continue;
+    }
+    // Claim this month for them; a concurrent or repeated run claims
+    // nothing and sends nothing.
+    if (settings.live) {
+      const claimed = await db
+        .update(usersTable)
+        .set({ lastActivityPromptSentAt: now })
+        .where(
+          and(
+            eq(usersTable.id, user.id),
+            or(isNull(usersTable.lastActivityPromptSentAt), lt(usersTable.lastActivityPromptSentAt, monthStart)),
+          ),
+        )
+        .returning({ id: usersTable.id });
+      if (claimed.length === 0) continue;
+    }
+    let outcome: SendOutcome;
+    try {
+      const locale = user.locale === "cy" ? "cy" : "en";
+      const email = buildMonthlyPromptEmail({
+        displayName: user.displayName,
+        appUrl,
+        locale,
+        month: promptMonth(now, locale),
+        canReply: !!inbox,
+        unsubscribeUrl: buildUnsubscribeUrl(appUrl, user.id, "monthly-prompt"),
+      });
+      const oneClick = buildOneClickUnsubscribeUrl(appUrl, user.id, "monthly-prompt");
+      outcome = await pacer.send(() =>
+        client.emails.send({
+          from: fromEmail,
+          to: user.email,
+          // A reply goes to the activity inbox, which reads and logs it.
+          ...(inbox ? { replyTo: inbox } : {}),
+          ...email,
+          headers: { "List-Unsubscribe": `<${oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+        }),
+      );
+    } catch (err) {
+      outcome = { status: "failed", error: err instanceof Error ? err.message : String(err), attempts: 0 };
+    }
+
+    if (outcome.status === "sent") {
+      sent++;
+    } else if (outcome.status === "refused") {
+      // Their claim stays, so a retry today does not ask Resend again.
+      refused++;
+      console.warn(`[monthly-activity-prompt] ${user.id}: address refused by Resend, skipped this month: ${outcome.error}`);
+    } else {
+      errors++;
+      console.error(`[monthly-activity-prompt] ${user.id}: send failed, releasing the claim: ${outcome.error}`);
+      // Give the month back so the next run tries again.
+      if (settings.live) {
+        await db.update(usersTable).set({ lastActivityPromptSentAt: user.lastSentAt }).where(eq(usersTable.id, user.id));
+      }
+    }
   }
 
-  console.log(`[monthly-activity-prompt] done (${mode}): ${sent} sent, ${errors} failed`);
+  console.log(`[monthly-activity-prompt] done (${mode}): ${sent} sent, ${errors} failed, ${refused} skipped (address refused)`);
   return errors === 0;
 }
