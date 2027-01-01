@@ -14,11 +14,14 @@ import { HoursEstimator } from "@/components/HoursEstimator";
 import { weeksInPeriod, withoutYearPhrase, type HoursBasis } from "@/lib/hours-estimate";
 import { CONTENT_CONTAINER } from "@/lib/layout";
 import { customActivityHours } from "@/lib/custom-activity-hours";
+import { AttributionQuestion } from "@/components/AttributionQuestion";
+import { othersCountOf, othersField } from "@/lib/attribution";
 
 interface PreviousActivity {
   activityId: string;
   quantity: number;
   hoursPerYear: number;
+  othersCount?: number;
 }
 
 // Standard SDG colours (1-indexed by SDG number)
@@ -88,6 +91,9 @@ export default function ActivitiesStep() {
   );
   const [quantities, setQuantities] = useState<Record<string, number>>(activitySelection.quantities);
   const [hours, setHours] = useState<Record<string, number>>(activitySelection.hours);
+  // Other people who took part, by activity id (0 or absent = alone): the
+  // activity value is shared equally between everyone (lib/attribution.ts).
+  const [others, setOthers] = useState<Record<string, number>>(activitySelection.others ?? {});
   const [showAll, setShowAll] = useState(false);
   const [showCustom, setShowCustom] = useState(false);
   const [customName, setCustomName] = useState("");
@@ -95,11 +101,13 @@ export default function ActivitiesStep() {
   const [analysing, setAnalysing] = useState(false);
   const [analysed, setAnalysed] = useState<AnalysedActivity | null>(null);
   const [customQuantity, setCustomQuantity] = useState(20);
+  const [customOthers, setCustomOthers] = useState(0);
   const [analyseError, setAnalyseError] = useState("");
 
   // Pending custom activities from describe mode, queued for quantify step
   const [pendingCustomActivities, setPendingCustomActivities] = useState<PendingCustomActivity[]>([]);
   const [pendingCustomQuantities, setPendingCustomQuantities] = useState<Record<number, number>>({});
+  const [pendingCustomOthers, setPendingCustomOthers] = useState<Record<number, number>>({});
 
   // Describe mode state
   const [describeText, setDescribeText] = useState("");
@@ -154,8 +162,9 @@ export default function ActivitiesStep() {
       selectedIds: Array.from(selectedIds),
       quantities,
       hours,
+      others,
     });
-  }, [selectedIds, quantities, hours, setActivitySelection]);
+  }, [selectedIds, quantities, hours, others, setActivitySelection]);
 
   // Fetch previous activities for logged-in returning users
   useEffect(() => {
@@ -283,7 +292,7 @@ export default function ActivitiesStep() {
       const qty = quantities[a.id] ?? (a.defaultQuantity ?? 1);
       const hrs = a.unit === "hour" ? (quantities[a.id] ?? (a.defaultQuantity ?? 20)) : (hours[a.id] ?? Math.max(1, Math.round((quantities[a.id] ?? (a.defaultQuantity ?? 1)) * 2)));
       const finalQty = a.unit === "hour" ? 1 : qty;
-      addActivity({ activityId: a.id, quantity: finalQty, hoursPerYear: a.unit === "hour" ? qty : hrs });
+      addActivity({ activityId: a.id, quantity: finalQty, hoursPerYear: a.unit === "hour" ? qty : hrs, ...othersField({ othersCount: others[a.id] }) });
     });
     // Commit pending custom activities with user-confirmed quantities
     pendingCustomActivities.forEach((p, i) => {
@@ -305,11 +314,13 @@ export default function ActivitiesStep() {
         proxyYear: p.analysed.proxyMatch?.proxyYear ?? "",
         sdg,
         sdgColor,
+        ...othersField({ othersCount: pendingCustomOthers[i] }),
       };
       addCustomActivity(detail);
     });
     setPendingCustomActivities([]);
     setPendingCustomQuantities({});
+    setPendingCustomOthers({});
     track(ANALYTICS_EVENTS.WIZARD_STEP_COMPLETE, {
       step: "activities",
       activityCount: selectedList.length,
@@ -338,6 +349,7 @@ export default function ActivitiesStep() {
       });
       setQuantities(q => ({ ...q, [prev.activityId]: prev.quantity }));
       setHours(h => ({ ...h, [prev.activityId]: prev.hoursPerYear }));
+      setOthers(o => ({ ...o, [prev.activityId]: othersCountOf(prev) }));
     });
     setHourBases({});
     setPrefillDismissed(true);
@@ -396,10 +408,12 @@ export default function ActivitiesStep() {
       proxyYear: analysed.proxyMatch?.proxyYear ?? "",
       sdg,
       sdgColor,
+      ...othersField({ othersCount: customOthers }),
     };
 
     addCustomActivity(detail);
     setCustomName("");
+    setCustomOthers(0);
     setCustomHours(10);
     setAnalysed(null);
     setCustomQuantity(20);
@@ -413,6 +427,7 @@ export default function ActivitiesStep() {
     // Reset any stale pending state from a previous describe submission
     setPendingCustomActivities([]);
     setPendingCustomQuantities({});
+    setPendingCustomOthers({});
     setHourBases({});
 
     try {
@@ -980,6 +995,8 @@ export default function ActivitiesStep() {
                                     </p>
                                   )}
 
+                                  <AttributionQuestion id="wizard-custom" value={customOthers} onChange={setCustomOthers} ongoing compact />
+
                                   {analysed.sdgHint && (
                                     <p className="text-xs text-muted-foreground">Aligns with {analysed.sdgHint}</p>
                                   )}
@@ -1176,6 +1193,16 @@ export default function ActivitiesStep() {
                         )}
                       </div>
 
+                      <div className="mt-5">
+                        <AttributionQuestion
+                          key={currentActivity.id}
+                          id={`wizard-${currentActivity.id}`}
+                          ongoing
+                          value={others[currentActivity.id] ?? 0}
+                          onChange={n => setOthers(o => ({ ...o, [currentActivity.id]: n }))}
+                        />
+                      </div>
+
                       <div className="flex items-center gap-2 mt-4">
                         <span
                           className="text-[10px] font-bold text-white px-2 py-0.5 rounded"
@@ -1271,6 +1298,16 @@ export default function ActivitiesStep() {
                               : "No proxy match found, this activity will count towards your volunteer hours but not your social value total."}
                           </p>
                         )}
+                      </div>
+
+                      <div className="mt-5">
+                        <AttributionQuestion
+                          key={`pending_${pendingIndex}`}
+                          id={`wizard-pending-${pendingIndex}`}
+                          ongoing
+                          value={pendingCustomOthers[pendingIndex] ?? 0}
+                          onChange={n => setPendingCustomOthers(o => ({ ...o, [pendingIndex]: n }))}
+                        />
                       </div>
 
                       {pendingItem.analysed.sdgHint && (

@@ -11,6 +11,8 @@ import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
 import { NumberInput } from "@/components/ui/number-input";
 import EvidenceLightbox, { type EvidenceLightboxData } from "@/components/EvidenceLightbox";
 import { BASE } from "@/lib/api";
+import { AttributionQuestion } from "@/components/AttributionQuestion";
+import { attributionShare, othersCountOf, othersField } from "@/lib/attribution";
 
 
 const SOMETHING_ELSE_ID = "something_else";
@@ -32,6 +34,8 @@ interface SelectedLine {
   activityId: string;
   quantity: number;
   hoursPerYear: number;
+  /** Other people who took part (0 = alone): the activity value is shared equally (lib/attribution.ts). */
+  othersCount: number;
   hoursManual?: boolean;
   title: string;
   detail: string;
@@ -59,6 +63,7 @@ interface MySubmissionLine {
   unit: string;
   quantity: number;
   hoursPerYear: number;
+  othersCount?: number;
   title: string | null;
   detail: string | null;
 }
@@ -110,9 +115,16 @@ function formatGBP(n: number): string {
   return `£${Math.round(n).toLocaleString("en-GB")}`;
 }
 
+/** The line's activity value: the member's equal share when others took part. */
 function estimatedValue(act: ActivityItem, line: SelectedLine): number {
-  if (act.unit === "hour") return line.hoursPerYear * act.valuePerUnit;
-  return line.quantity * act.valuePerUnit;
+  const full = act.unit === "hour" ? line.hoursPerYear * act.valuePerUnit : line.quantity * act.valuePerUnit;
+  return full * attributionShare(line.othersCount);
+}
+
+/** " ÷ 4 people" when the value is shared, otherwise nothing. */
+function sharedSuffix(line: SelectedLine): string {
+  const others = othersCountOf(line);
+  return others > 0 ? ` ÷ ${(others + 1).toLocaleString("en-GB")} people` : "";
 }
 
 function unitSingular(unitLabel: string): string {
@@ -129,10 +141,10 @@ function unitSingular(unitLabel: string): string {
 function calcBreakdown(act: ActivityItem, line: SelectedLine): string {
   const rate = `£${act.valuePerUnit % 1 === 0 ? act.valuePerUnit.toFixed(0) : act.valuePerUnit.toFixed(2)}`;
   if (act.unit === "hour") {
-    return `${line.hoursPerYear.toLocaleString("en-GB")} hrs × ${rate}/hr`;
+    return `${line.hoursPerYear.toLocaleString("en-GB")} hrs × ${rate}/hr${sharedSuffix(line)}`;
   }
   const sing = unitSingular(act.unitLabel);
-  return `${line.quantity.toLocaleString("en-GB")} ${act.unitLabel} × ${rate}/${sing}`;
+  return `${line.quantity.toLocaleString("en-GB")} ${act.unitLabel} × ${rate}/${sing}${sharedSuffix(line)}`;
 }
 
 // One empty list for "no data yet", so memos don't recompute every render.
@@ -262,6 +274,7 @@ export default function OrgMemberSubmit() {
             activityId: SOMETHING_ELSE_ID,
             quantity: 0,
             hoursPerYear: 0,
+            othersCount: 0,
             title: "",
             detail: "",
           };
@@ -273,6 +286,7 @@ export default function OrgMemberSubmit() {
             activityId,
             quantity: isHourly ? 0 : act.defaultQuantity,
             hoursPerYear: isHourly ? act.defaultQuantity : 0,
+            othersCount: 0,
             title: "",
             detail: "",
           };
@@ -329,6 +343,7 @@ export default function OrgMemberSubmit() {
             activityId: l.activityId,
             quantity: l.quantity,
             hoursPerYear: l.hoursPerYear,
+            ...othersField(l),
             title: l.title,
             detail: l.detail,
           })),
@@ -449,6 +464,7 @@ export default function OrgMemberSubmit() {
             activityId: l.activityId,
             quantity: l.quantity,
             hoursPerYear: l.hoursPerYear,
+            ...othersField(l),
             title: l.title.trim() || null,
             detail: l.detail.trim() || null,
           })),
@@ -1009,6 +1025,15 @@ export default function OrgMemberSubmit() {
                           data-testid={`member-submit-title-${line.activityId}`}
                         />
                       </div>
+                    </div>
+
+                    <div className="mb-3">
+                      <AttributionQuestion
+                        id={`member-submit-${line.activityId}`}
+                        value={line.othersCount}
+                        onChange={n => updateLine(line.activityId, { othersCount: n })}
+                        compact
+                      />
                     </div>
 
                     {/* Live estimated value with formula */}

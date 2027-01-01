@@ -11,6 +11,7 @@ import { refusedForDemoSignIn, requireOrgManager } from "../lib/orgManager.js";
 import { DEMO_ORG_JOIN_MESSAGE, isDemoOrg, isDemoPersonaEmail } from "../lib/demoAccounts.js";
 import { endOrgView, viewedMembership } from "../lib/viewAsOrg.js";
 import { customLinesFromResult } from "../lib/customLines.js";
+import { othersCountOf, othersField } from "../lib/attribution.js";
 import { memberArea } from "../lib/profileLocation.js";
 import { getUncachableResendClient } from "../lib/resend.js";
 import { sendOrgInviteEmail } from "../lib/orgInviteEmail.js";
@@ -2723,6 +2724,8 @@ interface MemberSubmitActivity {
   activityId?: unknown;
   quantity?: unknown;
   hoursPerYear?: unknown;
+  /** Other people who took part (lib/attribution.ts). Absent or 0 = alone. */
+  othersCount?: unknown;
   title?: unknown;
   detail?: unknown;
 }
@@ -2748,6 +2751,8 @@ type CleanedMemberActivity = {
   activityId: string;
   quantity: number;
   hoursPerYear: number;
+  /** Other people who took part: the activity value is shared equally (lib/attribution.ts). */
+  othersCount: number;
   title: string | null;
   detail: string | null;
   isSomethingElse: boolean;
@@ -2795,7 +2800,7 @@ function cleanMemberActivities(activitiesRaw: unknown): { cleaned: CleanedMember
         return { error: "A 'Something else' activity must include a description of what you did." };
       }
       const detail = typeof raw.detail === "string" && raw.detail.trim() ? raw.detail.trim().slice(0, 500) : null;
-      cleaned.push({ activityId: "something_else", quantity: 0, hoursPerYear: safeHours, title, detail, isSomethingElse: true });
+      cleaned.push({ activityId: "something_else", quantity: 0, hoursPerYear: safeHours, othersCount: 0, title, detail, isSomethingElse: true });
       continue;
     }
 
@@ -2818,7 +2823,7 @@ function cleanMemberActivities(activitiesRaw: unknown): { cleaned: CleanedMember
     }
     const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 120) : null;
     const detail = typeof raw.detail === "string" && raw.detail.trim() ? raw.detail.trim().slice(0, 500) : null;
-    cleaned.push({ activityId: id, quantity: safeQuantity, hoursPerYear: safeHours, title, detail, isSomethingElse: false });
+    cleaned.push({ activityId: id, quantity: safeQuantity, hoursPerYear: safeHours, othersCount: othersCountOf(raw), title, detail, isSomethingElse: false });
   }
   return { cleaned };
 }
@@ -2837,7 +2842,7 @@ function cleanReportShareActivities(
   const reportLines = Array.isArray(report.activitiesJson)
     ? (report.activitiesJson as Array<{ activityId?: unknown; quantity?: unknown; hoursPerYear?: unknown; title?: unknown; detail?: unknown }>)
     : [];
-  const byId = new Map<string, { quantity: number; hoursPerYear: number; title: string | null; detail: string | null }>();
+  const byId = new Map<string, { quantity: number; hoursPerYear: number; othersCount: number; title: string | null; detail: string | null }>();
   for (const l of reportLines) {
     const id = typeof l.activityId === "string" ? l.activityId : "";
     if (!id) continue;
@@ -2846,6 +2851,7 @@ function cleanReportShareActivities(
     byId.set(id, {
       quantity: Number.isFinite(q) && q > 0 ? q : 0,
       hoursPerYear: Number.isFinite(h) && h > 0 ? h : 0,
+      othersCount: othersCountOf(l),
       title: typeof l.title === "string" && l.title.trim() ? l.title.trim().slice(0, 120) : null,
       detail: typeof l.detail === "string" && l.detail.trim() ? l.detail.trim().slice(0, 500) : null,
     });
@@ -2858,6 +2864,7 @@ function cleanReportShareActivities(
   const rj = report.resultJson as { activityBreakdowns?: Array<Record<string, unknown>> } | null;
   const customById = new Map<string, {
     name: string; quantity: number; hoursPerYear: number; impactValue: number;
+    othersCount: number;
     valuePerUnit: number; unit: string; proxy: string; proxyYear: string; sdg: string; sdgColor: string;
   }>();
   for (const b of (Array.isArray(rj?.activityBreakdowns) ? rj!.activityBreakdowns! : [])) {
@@ -2884,6 +2891,8 @@ function cleanReportShareActivities(
       name,
       quantity,
       hoursPerYear,
+      // Kept so the copy is shared out between the same people.
+      othersCount: othersCountOf(b),
       impactValue: Number.isFinite(impactValue) && impactValue > 0 ? impactValue : 0,
       valuePerUnit,
       unit: typeof b.unit === "string" ? b.unit : "hour",
@@ -2917,6 +2926,7 @@ function cleanReportShareActivities(
         activityId: id,
         quantity: src.quantity,
         hoursPerYear: src.hoursPerYear,
+        othersCount: src.othersCount,
         title: src.name,
         detail,
         isSomethingElse: false,
@@ -2949,6 +2959,7 @@ function cleanReportShareActivities(
       activityId: id,
       quantity: src.quantity,
       hoursPerYear: src.hoursPerYear,
+      othersCount: src.othersCount,
       title: src.title,
       detail,
       isSomethingElse: false,
@@ -3227,7 +3238,7 @@ router.post("/member-submit", authenticate, async (req: AuthenticatedRequest, re
     // they count for contribution value and personal development value but
     // have no SVE proxy impact value.
     const calc = calculateImpact(
-      standardCleaned.map(c => ({ activityId: c.activityId, quantity: c.quantity, hoursPerYear: c.hoursPerYear })),
+      standardCleaned.map(c => ({ activityId: c.activityId, quantity: c.quantity, hoursPerYear: c.hoursPerYear, othersCount: c.othersCount })),
       0,
       somethingElseHours,
       customCleaned.map(c => ({
@@ -3235,6 +3246,7 @@ router.post("/member-submit", authenticate, async (req: AuthenticatedRequest, re
         name: c.custom!.name,
         quantity: c.quantity,
         hoursPerYear: c.hoursPerYear,
+        ...othersField(c),
         valuePerUnit: c.custom!.valuePerUnit,
         unit: c.custom!.unit,
         proxy: c.custom!.proxy,
@@ -3256,6 +3268,7 @@ router.post("/member-submit", authenticate, async (req: AuthenticatedRequest, re
       activityId: c.activityId,
       quantity: c.quantity,
       hoursPerYear: c.hoursPerYear,
+      ...othersField(c),
       title: c.title,
       detail: c.detail,
     }));
@@ -3274,6 +3287,7 @@ router.post("/member-submit", authenticate, async (req: AuthenticatedRequest, re
       activityId: c.activityId,
       quantity: c.quantity,
       hoursPerYear: c.hoursPerYear,
+      ...othersField(c),
       title: c.title,
       detail: c.detail,
     }));
@@ -3400,7 +3414,7 @@ router.post("/member-submit", authenticate, async (req: AuthenticatedRequest, re
       // count for contribution value and personal development value even though
       // they have no SVE proxy.
       const personalCalc = calculateImpact(
-        standardCleaned.map(c => ({ activityId: c.activityId, quantity: c.quantity, hoursPerYear: c.hoursPerYear })),
+        standardCleaned.map(c => ({ activityId: c.activityId, quantity: c.quantity, hoursPerYear: c.hoursPerYear, othersCount: c.othersCount })),
         0,
         somethingElseHours,
         [],
@@ -3411,6 +3425,7 @@ router.post("/member-submit", authenticate, async (req: AuthenticatedRequest, re
         activityId: c.activityId,
         quantity: c.quantity,
         hoursPerYear: c.hoursPerYear,
+        ...othersField(c),
         title: c.title,
         detail: c.detail,
       }));
@@ -3659,6 +3674,7 @@ router.get("/member-submissions", authenticate, async (req: AuthenticatedRequest
             detail: l.detail ?? null,
             hoursPerYear: l.hoursPerYear ?? 0,
             quantity: l.quantity ?? 0,
+            othersCount: othersCountOf(l),
           };
         }),
         evidence: evidenceByRecord.get(r.id) ?? [],
@@ -3831,6 +3847,7 @@ router.get("/my-submissions", authenticate, async (req: AuthenticatedRequest, re
             unit: def?.unit ?? "hour",
             quantity: l.quantity ?? 0,
             hoursPerYear: l.hoursPerYear ?? 0,
+            othersCount: othersCountOf(l),
             title: l.title ?? null,
             detail: l.detail ?? null,
           };
@@ -4009,7 +4026,7 @@ router.patch("/member-submissions/:recordId", authenticate, async (req: Authenti
       .reduce((sum, c) => sum + c.hoursPerYear, 0);
 
     const calc = calculateImpact(
-      standardCleaned.map(c => ({ activityId: c.activityId, quantity: c.quantity, hoursPerYear: c.hoursPerYear })),
+      standardCleaned.map(c => ({ activityId: c.activityId, quantity: c.quantity, hoursPerYear: c.hoursPerYear, othersCount: c.othersCount })),
       0,
       somethingElseHours,
       [],
@@ -4019,6 +4036,7 @@ router.patch("/member-submissions/:recordId", authenticate, async (req: Authenti
       activityId: c.activityId,
       quantity: c.quantity,
       hoursPerYear: c.hoursPerYear,
+      ...othersField(c),
       title: c.title,
       detail: c.detail,
     }));

@@ -47,6 +47,7 @@ import {
   computeCurrentOccurrence,
 } from "../lib/recurringSchedule.js";
 import { defaultGroupFor } from "../lib/orgGroups.js";
+import { othersCountOf, withOthers, withOthersCount } from "../lib/attribution.js";
 import { approvedHoursMessage, autoVerifyRecordsForUser, calendarMonthLabel, extractActivityIds, managerApprovedBy, oneOffValuation } from "../lib/recordHelpers.js";
 import { yearImpactResult } from "../lib/yearResult.js";
 import {
@@ -77,11 +78,14 @@ router.post("/calculate", (req, res) => {
   // one-off entry and which household habits it already counted this year.
   // /save values it again from the database.
   const raw = req.body as { kind?: unknown; householdsCountedThisYear?: unknown };
+  // Who else took part (lib/attribution.ts): read from the raw lines, as the
+  // request schema drops it.
+  const rawLines = req.body as { activities?: unknown; customActivities?: unknown };
   const result = calculateImpact(
-    body.activities,
+    withOthersCount(body.activities, rawLines.activities),
     body.donationsGBP,
     body.additionalVolunteerHours,
-    body.customActivities ?? [],
+    withOthersCount(body.customActivities ?? [], rawLines.customActivities),
     {
       oneOff: typeof raw.kind === "string" && ONE_OFF_KINDS.has(raw.kind),
       householdsCountedThisYear: new Set(
@@ -368,11 +372,14 @@ router.post("/save", authenticate, async (req: AuthenticatedRequest, res) => {
 
   // Recompute impact server-side from the submitted activities so that
   // client-supplied totals in body.impactResult are never trusted or stored.
+  // Each line keeps who else took part (lib/attribution.ts): the request
+  // schema drops that field, so it is read from the raw lines.
+  const activities = withOthersCount(body.activities, rawBody.activities);
   const serverImpactResult = calculateImpact(
-    body.activities,
+    activities,
     body.donationsGBP,
     body.additionalVolunteerHours,
-    body.customActivities ?? [],
+    withOthersCount(body.customActivities ?? [], rawBody.customActivities),
     ONE_OFF_KINDS.has(valuationKind) ? await oneOffValuation(userId, entryDate, targetRecordId) : {},
   );
 
@@ -394,7 +401,7 @@ router.post("/save", authenticate, async (req: AuthenticatedRequest, res) => {
     donationsValue: String(serverImpactResult.donationsValue),
     personalDevelopmentValue: String(serverImpactResult.personalDevelopmentValue),
     totalHours: serverImpactResult.totalHours,
-    activitiesJson: body.activities,
+    activitiesJson: activities,
     resultJson: serverImpactResult,
     region: body.region ?? null,
     outwardCode: body.outwardCode ?? null,
@@ -2127,9 +2134,18 @@ router.post("/templates/:id/log-occurrence", authenticate, async (req: Authentic
 
   // Activities: client override (Edit path) or the template's per-occurrence
   // defaults. Quantities here are per-occurrence actuals — never annualised.
-  const activities = Array.isArray(body.activities) && body.activities.length > 0
+  const usualActivities = Array.isArray(body.activities) && body.activities.length > 0
     ? (body.activities as Parameters<typeof calculateImpact>[0])
     : (deriveOccurrenceActivities(row, cadence) as Parameters<typeof calculateImpact>[0]);
+  // Who else took part this time (lib/attribution.ts). `othersCount` on the
+  // body answers for the whole occurrence and is remembered on the template
+  // for next time; absent, each line keeps the answer it already has.
+  const answeredOthers =
+    body.othersCount !== undefined && body.othersCount !== null ? othersCountOf(body) : null;
+  const activities =
+    answeredOthers === null || !Array.isArray(usualActivities)
+      ? usualActivities
+      : usualActivities.map((a) => withOthers(a, answeredOthers));
   if (!Array.isArray(activities) || activities.length === 0) {
     res.status(400).json({ error: "Template has no activities to log" });
     return;
@@ -2225,9 +2241,23 @@ router.post("/templates/:id/log-occurrence", authenticate, async (req: Authentic
     // Confirming the occurrence ticks off the schedule until the next one —
     // atomically with the insert, so the record and the template's advanced
     // state commit (or roll back) together.
+    const remembered = (fresh ?? row) as TemplateRow;
+    const rememberOthers = (lines: unknown) =>
+      (Array.isArray(lines) ? lines : []).map((a) => (a && typeof a === "object" ? withOthers(a as object, answeredOthers ?? 0) : a));
     const [updatedTemplate] = await tx
       .update(recurringTemplatesTable)
-      .set({ lastConfirmedAt: new Date() })
+      .set({
+        lastConfirmedAt: new Date(),
+        // The answer is kept on the usual amounts, which stay as they are.
+        ...(answeredOthers !== null
+          ? {
+              defaultActivities: rememberOthers(remembered.defaultActivities),
+              ...(Array.isArray(remembered.occurrenceActivities) && remembered.occurrenceActivities.length > 0
+                ? { occurrenceActivities: rememberOthers(remembered.occurrenceActivities) }
+                : {}),
+            }
+          : {}),
+      })
       .where(and(eq(recurringTemplatesTable.id, id), eq(recurringTemplatesTable.userId, userId)))
       .returning();
 

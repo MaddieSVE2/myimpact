@@ -11,6 +11,7 @@
  */
 import { YEARLY_PER_PERSON_ACTIVITY_IDS, type Activity } from "./impactData.js";
 import type { ChatMessage } from "./aiJson.js";
+import { othersField } from "./attribution.js";
 
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
@@ -140,6 +141,8 @@ export type LoggableItem =
       activityId: string;
       quantity: number;
       hours: number;
+      /** Other people who took part, when the email gave a number (lib/attribution.ts). */
+      othersCount?: number;
       date: string;
       location: ItemLocation | null;
       note: string | null;
@@ -232,7 +235,7 @@ Return a JSON object:
 {
   "outcome": "ready" | "ask" | "no_activity" | "needs_review" | "not_activity",
   "items": [
-    { "type": "activity", "activityId": string, "date": "YYYY-MM-DD" | null, "hours": number | null, "quantity": number | null,
+    { "type": "activity", "activityId": string, "date": "YYYY-MM-DD" | null, "hours": number | null, "quantity": number | null, "others": number | null,
       "location": { "mode": "in_person" | "online", "place": string | null, "townCity": string | null, "postcode": string | null } | null,
       "note": string | null }
     or { "type": "donation", "amountGBP": number | null, "date": "YYYY-MM-DD" | null, "note": string | null }
@@ -247,6 +250,7 @@ What each activity needs:
 - date: only a date they gave: an actual date, a day ("Tuesday", "last Friday") or a relative word ("yesterday", "this morning", "today"), worked out from the date of the email it appears in. Saying they have just done it ("I just finished", "just got back from", "just now", "earlier") means the day of that email. If they gave no date, it is null. Never use the email's date just because it was sent that day.
 - hours: how long they spent, in hours, only when they said it ("2 hours", "half an hour" is 0.5, "90 minutes" is 1.5). Vague answers ("a while", "all afternoon") are not hours: ask. Always needed. Null if not given.
 - quantity: only for activities marked "count needed" in the list. It is the number they give of the thing named there (trees, bags, miles, people), or null if they gave none. For every other activity it is null and you never ask for it: each email is one occasion.
+- others: how many OTHER people did it with them, only when they gave a number or it is plain from what they said ("with 3 friends" is 3, "with my sister" is 1, "on my own" is 0). Null if not said, or said without a number ("with the team"). Never ask for it.
 - location: where it happened, if they said ("Leeds Central Food Bank", "in Hackney", "online"). Null if not said. Never guess it.
 - note: any useful detail or outcome they mention, in their words, briefly (for example "now more confident applying for jobs"). Otherwise null.
 - A donation needs the amount in pounds and a date. Money donations are never an activity from the list.
@@ -410,7 +414,16 @@ export function validateInterpretation(
       fallback ??= fallbackQuestion(missing, activity, opts.questionsAsked > 0);
       continue;
     }
-    items.push({ kind: "activity", activityId: activity.id, quantity: quantity!, hours: hours!, date: item.date as string, location, note: cleanText(item.note) });
+    items.push({
+      kind: "activity",
+      activityId: activity.id,
+      quantity: quantity!,
+      hours: hours!,
+      ...othersField({ othersCount: item.others }),
+      date: item.date as string,
+      location,
+      note: cleanText(item.note),
+    });
   }
 
   if (outcome === "ask" || fallback) {
@@ -430,12 +443,15 @@ export function validateInterpretation(
 
 /** The input calculateImpact takes for one item (a Quick Log style entry). */
 export function itemToEntry(item: LoggableItem): {
-  activities: { activityId: string; quantity: number; hoursPerYear: number }[];
+  activities: { activityId: string; quantity: number; hoursPerYear: number; othersCount?: number }[];
   donationsGBP: number;
 } {
   return item.kind === "donation"
     ? { activities: [], donationsGBP: item.amountGBP }
-    : { activities: [{ activityId: item.activityId, quantity: item.quantity, hoursPerYear: item.hours }], donationsGBP: 0 };
+    : {
+        activities: [{ activityId: item.activityId, quantity: item.quantity, hoursPerYear: item.hours, ...othersField(item) }],
+        donationsGBP: 0,
+      };
 }
 
 /**

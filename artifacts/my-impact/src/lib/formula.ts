@@ -1,6 +1,8 @@
+import { othersCountOf } from "./attribution";
 // Renders a per-activity calculation formula string like "48 hrs × £14.43/hr"
 // from a saved activity breakdown. Returns "" when no rate is stored (older
-// records saved before the formula infrastructure existed).
+// records saved before the formula infrastructure existed). A value shared
+// with others who took part (lib/attribution.ts) ends " ÷ 4 people".
 export function calcResultBreakdown(b: {
   unit?: string;
   unitLabel?: string;
@@ -8,20 +10,38 @@ export function calcResultBreakdown(b: {
   quantity?: number;
   hours: number;
   impactValue: number;
+  othersCount?: number;
+  fullImpactValue?: number;
+}): string {
+  const formula = unsharedBreakdown(b);
+  const others = othersCountOf(b);
+  return formula && others > 0 ? `${formula} ÷ ${(others + 1).toLocaleString("en-GB")} people` : formula;
+}
+
+function unsharedBreakdown(b: {
+  unit?: string;
+  unitLabel?: string;
+  valuePerUnit?: number;
+  quantity?: number;
+  hours: number;
+  impactValue: number;
+  fullImpactValue?: number;
 }): string {
   const vpu = b.valuePerUnit;
   if (!vpu) return "";
+  // Amounts worked back from the value use the value before sharing.
+  const value = b.fullImpactValue ?? b.impactValue;
   // Monetary entries (donations, funds raised) are valued pound-for-pound —
   // show the true annual amount rather than a misleading unit formula.
   if (b.unit === "pound") {
-    const amount = b.quantity ?? Math.round(b.impactValue / vpu);
+    const amount = b.quantity ?? Math.round(value / vpu);
     return `£${amount.toLocaleString("en-GB")}/year`;
   }
   const rate = `£${vpu % 1 === 0 ? vpu.toFixed(0) : vpu.toFixed(2)}`;
   if (b.unit === "hour" || !b.unit) {
     return `${Math.round(b.hours).toLocaleString("en-GB")} hrs × ${rate}/hr`;
   }
-  const qty = b.quantity ?? (vpu > 0 ? Math.round(b.impactValue / vpu) : 0);
+  const qty = b.quantity ?? (vpu > 0 ? Math.round(value / vpu) : 0);
   const unitLabel = b.unitLabel ?? b.unit;
   let sing = unitLabel;
   if (unitLabel === "hours") sing = "hr";

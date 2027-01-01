@@ -47,6 +47,8 @@ export interface CustomActivityDetail {
   proxyYear: string;
   sdg: string;
   sdgColor: string;
+  /** Other people who took part (lib/attribution.ts). Absent or 0 = alone. */
+  othersCount?: number;
 }
 
 export interface LocationMeta {
@@ -66,6 +68,8 @@ export interface ActivitySelectionDraft {
   selectedIds: string[];
   quantities: Record<string, number>;
   hours: Record<string, number>;
+  /** Other people who took part, by activity id (lib/attribution.ts). Older drafts have none. */
+  others?: Record<string, number>;
   phase: 'select' | 'quantify';
   quantifyIndex: number;
 }
@@ -230,6 +234,9 @@ function restoreCustomActivities(result: ImpactResult | null | undefined): Custo
         proxyYear: String(b.proxyYear ?? ''),
         sdg: String(b.sdg ?? ''),
         sdgColor: String(b.sdgColor ?? ''),
+        // Carried as stored: the screens and the server read it with lib/attribution.ts,
+        // which this file does not import so that it stays out of the first bundle.
+        othersCount: b.othersCount as number | undefined,
       };
     });
 }
@@ -623,14 +630,18 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     const selectedIds = record.activities.map(a => a.activityId);
     const quantities: Record<string, number> = {};
     const hours: Record<string, number> = {};
+    const others: Record<string, number> = {};
     for (const a of record.activities) {
       quantities[a.activityId] = a.quantity;
       hours[a.activityId] = a.hoursPerYear;
+      const withOthers = (a as { othersCount?: number }).othersCount;
+      if (withOthers) others[a.activityId] = withOthers;
     }
     setActivitySelectionState({
       selectedIds,
       quantities,
       hours,
+      others,
       phase: 'select',
       quantifyIndex: 0,
     });
@@ -678,14 +689,18 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     const selectedIds = activities.map(a => a.activityId);
     const quantities: Record<string, number> = {};
     const hours: Record<string, number> = {};
+    const others: Record<string, number> = {};
     for (const a of activities) {
       quantities[a.activityId] = a.quantity;
       hours[a.activityId] = a.hoursPerYear;
+      const withOthers = (a as { othersCount?: number }).othersCount;
+      if (withOthers) others[a.activityId] = withOthers;
     }
     setActivitySelectionState({
       selectedIds,
       quantities,
       hours,
+      others,
       phase: 'select',
       quantifyIndex: 0,
     });

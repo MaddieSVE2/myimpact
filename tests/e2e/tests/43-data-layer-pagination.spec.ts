@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TestApi, uniqueEmail } from "../helpers/api";
-import { signInWithMagicLink } from "../helpers/auth";
+import { pinHistoryYear, signInWithMagicLink } from "../helpers/auth";
 
 test("history paginates canonical records and loads full details only on expansion", async ({ page, baseURL }) => {
   test.setTimeout(90_000);
@@ -102,7 +102,7 @@ test("history paginates canonical records and loads full details only on expansi
       expect(next.challenges[0].id).not.toBe(first.challenges[0].id);
       expect(next.nextCursor).toBeNull();
     }
-    await page.addInitScript(() => window.localStorage.setItem("mi_history_year", "2026"));
+    await pinHistoryYear(page, 2026);
     await page.goto("/history");
     await expect(page.locator('[data-testid^="card-record-"]')).toHaveCount(8);
     const firstId = cards.records[0].id;
